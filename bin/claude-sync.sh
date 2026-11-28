@@ -91,18 +91,34 @@ link_dirs() {  # link_dirs <dst-dir> <label> <src-dir>...
 }
 
 # The shared body. <kind> is file (*.md) or directory. For each name the LAST source dir that has
-# it wins.
+# it, as that kind, wins.
+#
+# A changed link is made under a temp name OUTSIDE <dst> (so no loader scanning <dst> ever sees it)
+# and renamed over the old one, which is atomic: the name is never missing. `mv -T` (GNU) / `mv -h`
+# (BSD) rename onto the link itself, rather than into the directory it points at. Temps left by a
+# sync that died are swept; a live sync's are not.
 _link_converge() {  # _link_converge <dst-dir> file|directory <src-dir>...
   local dst="$1" kind="$2"; shift 2
+  local tdir; tdir="$(dirname "$dst")/.sj-link-tmp"
   ( shopt -s nullglob
-    local ours='*.md' glob='*.md'
-    [ "$kind" = directory ] && { ours='*'; glob='*/'; }
-    winner() {  # winner <name> <src-dir>... -> the last <src-dir>/<name> that exists
+    local ours='*.md' glob='*.md' is=-f
+    [ "$kind" = directory ] && { ours='*'; glob='*/'; is=-d; }
+    winner() {  # winner <name> <src-dir>... -> the last <src-dir>/<name> of this kind
       local name="$1" w="" d; shift
-      for d in "$@"; do [ -d "$d" ] && [ -e "$d/$name" ] && w="$d/$name"; done
+      for d in "$@"; do [ -d "$d" ] && test "$is" "$d/$name" && w="$d/$name"; done
       printf '%s' "$w"
     }
-    local f name src cur tmp
+    swap() {  # swap <tmp> <dst>: rename the new link over the old one
+      mv -Tf "$1" "$2" 2>/dev/null || mv -hf "$1" "$2" 2>/dev/null || { rm -f "$2"; mv -f "$1" "$2"; }
+    }
+    local f name src cur tmp pid
+    mkdir -p "$tdir" || return 0
+    for f in "$tdir"/.sj-link.* "$dst"/.sj-link.*; do   # stale temps (and the old in-place ones)
+      [ -L "$f" ] || continue
+      pid="${f##*/}"; pid="${pid#.sj-link.}"; pid="${pid%%.*}"
+      case "$pid" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
+      [ "$pid" != "$$" ] && ! kill -0 "$pid" 2>/dev/null && rm -f "$f"
+    done
     for f in "$dst"/$ours; do                        # retract our links whose source is gone
       [ -L "$f" ] || continue
       name="$(basename "$f")"
@@ -119,12 +135,9 @@ _link_converge() {  # _link_converge <dst-dir> file|directory <src-dir>...
         if [ -L "$dst/$name" ]; then
           cur="$(readlink "$dst/$name")"
           [ "$cur" = "$src" ] && continue
-          if [ -d "$dst/$name" ]; then                # mv onto a link to a dir would move INTO it
-            rm -f "$dst/$name"; ln -s "$src" "$dst/$name"; continue
-          fi
         fi
-        tmp="$dst/.sj-link.$$.$name.tmp"           # not *.md: never a command, even briefly
-        ln -s "$src" "$tmp" && mv -f "$tmp" "$dst/$name"
+        tmp="$tdir/.sj-link.$$.$name"
+        rm -f "$tmp"; ln -s "$src" "$tmp" && swap "$tmp" "$dst/$name"
       done
     done )
 }
