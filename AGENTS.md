@@ -97,6 +97,13 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   never printed (sj-doctor masks it; it posts a test push only with `--push`). `sj-notify.sh test-push`
   sends one. Which tmux pane an agent is in, and whether it is attached, is `sj_tmux_pane_of` in
   `bin/lib.sh`, shared with `bin/sj-reap.sh`. Tests: `tests/test_notify.sh`, `tests/test_push.sh`.
+- `bin/sj-job.sh` — jobs: agents started on a schedule (`sj job`, `/sjjob`). Specs are
+  `<data>/jobs/<name>.toml`, read by `bin/sj-job.py` (TOML → JSON, and the run record from the
+  stream-json). A run is `claude -p --permission-mode dontAsk` with the job's settings profile, under a
+  per-job lock and timeout; its record (`.run`, never `.json`) is relayed to `<host>/jobs/<job>/`. The
+  catalogue row carries `job=/run=/trigger=` (`sj_log_row`). Timers are systemd user units from
+  `sj job install`. Shown under Jobs in `/sjview` (`/api/jobs`). Docs: `docs/jobs.md`. Tests:
+  `tests/test_jobs.sh`.
 - `bin/sj-moves.sh` — the moves ledger (`<data>/moves/<host>.tsv`): where a path went after a session
   recorded it. Applied at read time by the viewer, told to a resumed agent by `hooks/sync-session.sh`,
   and fed to `bin/sj-resume.sh`'s rewrite map. Transcripts are a record and are not edited. Tests:

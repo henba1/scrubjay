@@ -12,6 +12,7 @@
 #                                                continue one, by whichever path fits (it says which)
 #          sj view [<sid|sid8>|<project>]        the session map in a browser, on that session or project
 #          sj where <sid|sid8>                   the tmux session holding it here (for scripts and ssh)
+#          sj job …                              scheduled agent runs (bin/sj-job.sh; sj job help)
 #          sj help
 #
 # States: working (mid-turn), waiting (at a permission prompt), idle (its turn is over), ended (closed
@@ -478,8 +479,9 @@ case "$cmd" in
   attach|a) cmd_attach "$@" ;;
   resume|r) cmd_resume "$@" ;;
   where)    cmd_where "$@" ;;
+  job|jobs) exec bash "$APP/bin/sj-job.sh" "$@" ;;
   help|-h|--help) usage ;;
   '') if [ -t 0 ] && [ -t 1 ]; then cmd_pick; fi; usage; exit 2 ;;
   -*) cmd_pick "$cmd" "$@" ;;
-  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, help)" >&2; exit 2 ;;
+  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, help)" >&2; exit 2 ;;
 esac

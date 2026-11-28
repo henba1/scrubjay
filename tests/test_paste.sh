@@ -51,6 +51,9 @@ section "--name is honoured, and cannot escape the asset dir"
 out="$(paste_now "$d" --name '../../etc/passwd' 2>/dev/null)"
 assert_contains "traversal is neutralised" "$out" "$SCRUBJAY_ASSETS/"
 case "$out" in *../*) _no "no .. survives in the path" "got $out" ;; *) _ok "no .. survives in the path" ;; esac
+# /sjpaste passes its arguments as they are, so bare words name it too.
+out="$(paste_now "$d" my diagram 2>/dev/null)"
+case "$out" in *-my-diagram.*) _ok "bare words name it (/sjpaste my diagram)" ;; *) _no "bare words name it (/sjpaste my diagram)" "got $out" ;; esac
 
 section "a copied FILE is copied, not saved as text about a file"
 src="$SANDBOX/real-asset.pdf"; printf '%%PDF-1.4 body' > "$src"

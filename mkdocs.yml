@@ -88,6 +88,7 @@ nav:
   - Keeping agents alive: keep-alive.md
   - Slash commands: slash-commands.md
   - Session viewer: session-viewer.md
+  - Jobs: jobs.md
   - "Transcripts: relay + NAS": transports.md
   - Reference: reference.md
   - Licensing: licensing.md

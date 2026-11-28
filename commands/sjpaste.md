@@ -3,7 +3,7 @@ description: scrubjay — put whatever is on the clipboard into this project's a
 argument-hint: "[name]"
 allowed-tools: Bash(bash:*), Bash(echo:*)
 ---
-!`bash "$(cd -P "$(dirname "$(readlink ~/.claude/hooks/sync-session.sh || echo ~/.claude/hooks/sync-session.sh)")/.." && pwd)/bin/sj-paste.sh" ${ARGUMENTS:+--name "$ARGUMENTS"} </dev/null 2>&1; echo "exit: $?"`
+!`bash "$(cd -P "$(dirname "$(readlink ~/.claude/hooks/sync-session.sh || echo ~/.claude/hooks/sync-session.sh)")/.." && pwd)/bin/sj-paste.sh" $ARGUMENTS </dev/null 2>&1; echo "exit: $?"`
 
 The last line before `exit:` is the path it wrote (everything else is status).
 
