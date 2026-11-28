@@ -629,6 +629,20 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
   # Topic: the caller's (an /sjlog essence) wins; an earlier essence is kept.
   if [ -n "$topic" ]; then essence=" | essence=1"
   else case "$last" in *' | essence=1'*) topic="$prevtopic"; essence=" | essence=1" ;; esac; fi
+  # A scheduled job run (bin/sj-job.sh sets SCRUBJAY_JOB/_RUN/_TRIGGER for its agent) is titled by
+  # the job and the day: its prompt is the same every run, and a model title per run says nothing.
+  # Only the run's own session (SCRUBJAY_JOB_SESSION): its SessionStart reconciles OTHER sessions
+  # with the same env, and those are no part of the run. Kept from an earlier row otherwise.
+  local job="" jrun="" jtrig=""
+  if [ -n "${SCRUBJAY_JOB:-}" ] && [ "${SCRUBJAY_JOB_SESSION:-}" = "$sid" ]; then
+    job="$SCRUBJAY_JOB" jrun="${SCRUBJAY_RUN:-}" jtrig="${SCRUBJAY_TRIGGER:-}"
+  else
+    job="$(printf '%s' "$last" | grep -o ' | job=[^ |]*' | tail -n 1)"; job="${job#* | job=}"
+    jrun="$(printf '%s' "$last" | grep -o ' | run=[^ |]*' | tail -n 1)"; jrun="${jrun#* | run=}"
+    jtrig="$(printf '%s' "$last" | grep -o ' | trigger=[^ |]*' | tail -n 1)"; jtrig="${jtrig#* | trigger=}"
+  fi
+  case "$job$jrun$jtrig" in *[!0-9A-Za-z_.-]*) job="" jrun="" jtrig="" ;; esac
+  [ -z "$topic" ] && [ -n "$job" ] && topic="$job · ${ts%% *}"
   # Else, on a refresh, a small model's title — billed only for prompts it has not titled yet.
   local prompts n
   if [ -z "$topic" ] && [ "$mode" = refresh ] && [ "$harness" = claude ] \
@@ -688,7 +702,7 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
   # for a later pass — the readers already tolerate trailing fields they don't know.
   line="$(printf '%s | %s | %s | "%s" | session=%s | harness=%s | model=%s | turns=%s | size=%s%s' \
     "$ts" "$host" "$cwd" "$topic" "$sid" "$harness" "$model" "$turns" "$size$aimark$essence" \
-    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${summary:+ | summary=$summary}")"
+    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${job:+ | job=$job | run=$jrun | trigger=$jtrig}${summary:+ | summary=$summary}")"
   [ "$line" = "$last" ] && return 1        # nothing moved: nothing to push either
   printf '%s\n' "$line" >> "$log"
   [ -n "$mark" ] && sj_resume_done "$sid" "$harness" "$cwd"
@@ -970,4 +984,18 @@ sj_archive_copy() {  # sj_archive_copy <root> <relpath> <dst>
   if   [ -d "$real_src" ]; then mkdir -p "$dst" && cp -a "$real_src/." "$dst/"
   elif [ -f "$real_src" ]; then mkdir -p "$(dirname "$dst")" && cp -f "$real_src" "$dst"
   else return 1; fi
+}
+
+# ---- jobs: scheduled agent runs (bin/sj-job.sh, docs/jobs.md) ----------------------------------
+# Specs are authored config, so they live in the data repo and reach every host; each names the one
+# host that runs it. Runs are records, so they live machine-locally under the run dir and travel
+# with the transcripts: <archive>/<host>/jobs/<job>/<run-id>.run (JSON), .stream beside it. Never
+# `.json`: the archive walkers would take a run record for a transcript.
+sj_jobs_dir() { local d; d="$(sj_data 2>/dev/null)" || return 1; printf '%s/jobs' "$d"; }
+sj_runs_dir() { printf '%s/jobs' "$(sj_progress_dir)"; }
+sj_job_get() {  # sj_job_get <name> — the spec as JSON (bin/sj-job.py spec); errors on stderr
+  local f; f="$(sj_jobs_dir)/$1.toml"
+  case "$1" in ''|*/*|.*) echo "sj: '$1' is not a job name" >&2; return 2 ;; esac
+  [ -f "$f" ] || { echo "sj: no job '$1' ($(sj_pretty_path "$f"))" >&2; return 1; }
+  python3 "$(sj_app)/bin/sj-job.py" spec "$f"
 }

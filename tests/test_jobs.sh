@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# Copyright (c) 2026 Hendrik Baacke. See LICENSE.
+
+# Jobs (bin/sj-job.sh): a spec is read one way and checked, a run builds the command the docs promise,
+# never runs elsewhere or twice at once, and leaves a record that says what happened, relayed beside
+# the transcripts. The agent is a fake claude speaking stream-json.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+sj_sandbox
+need_cmd python3 "jobs" || { finish; exit $?; }
+python3 -c 'import tomllib' 2>/dev/null || { skip "jobs" "python3 has no tomllib (3.11+)"; finish; exit $?; }
+
+J="$APP/bin/sj-job.sh"
+jobs="$SCRUBJAY_DATA/jobs"; mkdir -p "$jobs/profiles" "$SANDBOX/work"
+echo '{"permissions":{"allow":["Read"],"deny":["Bash(git push:*)"]}}' > "$jobs/profiles/p.json"
+cat > "$jobs/daily.toml" <<EOF
+name    = "daily"
+host    = "testhost"
+cwd     = "$SANDBOX/work"
+model   = "claude-opus-5-5"
+effort  = "medium"
+when    = "Mon..Fri *-*-* 05:30:00"
+timeout = "2min"
+prompt  = "/daily-outreach"
+profile = "profiles/p.json"
+pre     = ["echo pre-ran > {cwd}/pre.txt"]
+notify  = "cat > $SANDBOX/notified.json"
+[[turns]]
+prompt  = "Re-check the batch in {cwd}."
+EOF
+
+# The fake agent: logs its argv and the job env, then answers in stream-json. STUB_JOB picks how.
+mkdir -p "$SANDBOX/stubbin"
+cat > "$SANDBOX/stubbin/claude" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SANDBOX/claude.calls"
+printf 'job=%s run=%s trigger=%s dir=%s push=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" >> "$SANDBOX/claude.env"
+sid=""; prev=""; for a in "$@"; do case "$prev" in --session-id|--resume) sid="$a" ;; esac; prev="$a"; done
+case "${STUB_JOB:-ok}" in slow) sleep 30 ;; fail) echo boom >&2; exit 3 ;; esac
+echo '{"type":"system","subtype":"init","session_id":"'"$sid"'"}'
+err=false; [ "${STUB_JOB:-}" = error ] && err=true
+echo '{"type":"result","subtype":"success","is_error":'"$err"',"num_turns":4,"duration_ms":1200,"result":"Made 2 drafts.","session_id":"'"$sid"'","total_cost_usd":0.5,"usage":{"input_tokens":100,"output_tokens":20},"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push"}}]}'
+EOF
+chmod +x "$SANDBOX/stubbin/claude"
+export PATH="$SANDBOX/stubbin:$PATH"
+
+section "a spec is read, checked and expanded"
+spec="$(. "$APP/bin/lib.sh"; sj_job_get daily)"
+check "it reads"                     test -n "$spec"
+assert_eq "timeout in seconds"       "120" "$(jq -r .timeout_s <<<"$spec")"
+assert_eq "profile is relative to jobs/" "$jobs/profiles/p.json" "$(jq -r .profile <<<"$spec")"
+assert_eq "{cwd} expands in pre"     "echo pre-ran > $SANDBOX/work/pre.txt" "$(jq -r '.pre[0]' <<<"$spec")"
+assert_eq "turns are prompts"        "Re-check the batch in $SANDBOX/work." "$(jq -r '.turns[0]' <<<"$spec")"
+assert_eq "dontAsk by default"       "dontAsk" "$(jq -r .permission_mode <<<"$spec")"
+printf 'name="bad"\nhost="testhost"\ncwd="/x"\nwhen="daily"\nprompt="p"\npermission_mode="bypassPermissions"\ntimeout="soon"\ncolour="red"\n' > "$jobs/bad.toml"
+err="$(. "$APP/bin/lib.sh"; sj_job_get bad 2>&1 >/dev/null)"
+assert_contains "bypassPermissions is refused" "$err" "never bypasses"
+assert_contains "a bad timeout is named"       "$err" "timeout 'soon'"
+assert_contains "an unknown key is named"      "$err" "unknown key 'colour'"
+check_fails "a name that is a path is refused" bash -c '. "$1/bin/lib.sh"; sj_job_get ../etc 2>/dev/null' _ "$APP"
+rm -f "$jobs/bad.toml"
+
+section "--dry-run prints the command and runs nothing"
+out="$(bash "$J" run daily --dry-run 2>&1)"
+assert_contains "claude -p with its own session id" "$out" "claude -p --session-id "
+assert_contains "model and effort"         "$out" "--model claude-opus-5-5 --effort medium"
+assert_contains "the profile as settings"  "$out" "--settings $jobs/profiles/p.json"
+assert_contains "dontAsk, stream-json"     "$out" "--permission-mode dontAsk --output-format stream-json --verbose"
+assert_contains "the prompt last"          "$out" "/daily-outreach"
+assert_contains "the turn resumes it"      "$out" "then: timeout 120 claude -p --resume "
+assert_contains "the job env"              "$out" "SCRUBJAY_JOB=daily"
+assert_no_file  "no claude was started"    "$SANDBOX/claude.calls"
+assert_no_file  "no pre ran"               "$SANDBOX/work/pre.txt"
+
+section "a run on another host is refused"
+check_fails "CLAUDE_HOST=laptop refuses" env CLAUDE_HOST=laptop bash "$J" run daily
+assert_no_file "and starts nothing" "$SANDBOX/claude.calls"
+
+section "a run: pre, the prompt, the turn, a record, relayed, notified"
+bash "$J" run daily >/dev/null 2>&1; rc=$?
+assert_eq "exit 0" "0" "$rc"
+assert_file "pre ran in the job's folder" "$SANDBOX/work/pre.txt"
+assert_eq "two claude calls (prompt + turn)" "2" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
+sid="$(head -n 1 "$SANDBOX/claude.calls" | sed 's/.*--session-id \([^ ]*\).*/\1/')"
+assert_contains "the turn resumed the same session" "$(sed -n 2p "$SANDBOX/claude.calls")" "--resume $sid"
+assert_contains "the agent saw the job env" "$(head -n 1 "$SANDBOX/claude.env")" "job=daily"
+assert_contains "push is off for it"        "$(head -n 1 "$SANDBOX/claude.env")" "push=off"
+rec="$(ls "$HOME/.scrubjay/run/jobs/daily/"*.run 2>/dev/null | tail -n 1)"
+check "a record was written" test -f "$rec"
+assert_eq "status ok"                 "ok" "$(jq -r .status "$rec")"
+assert_eq "trigger manual"            "manual" "$(jq -r .trigger "$rec")"
+assert_eq "the session"               "$sid" "$(jq -r '.sessions[0]' "$rec")"
+assert_eq "the last reply"            "Made 2 drafts." "$(jq -r .result "$rec")"
+assert_eq "usage summed over calls"   "200" "$(jq -r .usage.input_tokens "$rec")"
+assert_eq "denied calls are listed"   "git push" "$(jq -r '.denied[0].input.command' "$rec")"
+assert_eq "exit codes per call"       "[0,0]" "$(jq -c .exit_codes "$rec")"
+rid="$(jq -r .run "$rec")"
+assert_file "relayed beside the transcripts" "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/daily/$rid.run"
+assert_file "the stream too"                 "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/daily/$rid.stream"
+assert_eq "notify got the record on stdin"   "$rid" "$(jq -r .run "$SANDBOX/notified.json" 2>/dev/null)"
+assert_no_file "the lock is released"        "$HOME/.scrubjay/run/jobs/daily/.lock"
+assert_contains "status shows it" "$(bash "$J" status daily 2>&1)" "ok"
+
+section "an overlapping run is a skipped record, not a second agent"
+mkdir -p "$HOME/.scrubjay/run/jobs/daily/.lock"; sleep 300 & holder=$!
+echo "$holder" > "$HOME/.scrubjay/run/jobs/daily/.lock/pid"; echo "R1" > "$HOME/.scrubjay/run/jobs/daily/.lock/run"
+: > "$SANDBOX/claude.calls"
+bash "$J" run daily >/dev/null 2>&1
+assert_eq "no claude started" "0" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"   # notify sees every run
+assert_eq "status skipped"  "skipped" "$(jq -r .status "$rec")"
+assert_contains "it says why" "$(jq -r .reason "$rec")" "overlap: run R1"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+check "a dead holder's lock is taken over" bash "$J" run daily
+rm -rf "$HOME/.scrubjay/run/jobs/daily/.lock"
+
+section "failures say what failed"
+sed -i.bak 's/^timeout.*/timeout = "1s"/' "$jobs/daily.toml" && rm -f "$jobs/daily.toml.bak"
+if command -v timeout >/dev/null || command -v gtimeout >/dev/null; then
+  STUB_JOB=slow bash "$J" run daily >/dev/null 2>&1; rc=$?
+  rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"   # notify sees every run
+  assert_eq "a timeout is status timeout" "timeout" "$(jq -r .status "$rec")"
+  assert_eq "and exit 124" "124" "$rc"
+  assert_no_file "the lock is released after a timeout" "$HOME/.scrubjay/run/jobs/daily/.lock"
+else
+  skip "timeout" "no timeout(1) here"
+fi
+sed -i.bak 's/^timeout.*/timeout = "2min"/' "$jobs/daily.toml" && rm -f "$jobs/daily.toml.bak"
+STUB_JOB=fail bash "$J" run daily >/dev/null 2>&1
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"   # notify sees every run
+assert_eq "a crash is failed"     "failed" "$(jq -r .status "$rec")"
+assert_contains "with its stderr" "$(jq -r .stderr "$rec")" "boom"
+STUB_JOB=error bash "$J" run daily >/dev/null 2>&1
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"   # notify sees every run
+assert_eq "an error result is failed, whatever the exit code" "failed" "$(jq -r .status "$rec")"
+assert_eq "a failure is notified too" "failed" "$(jq -r .status "$SANDBOX/notified.json")"
+
+section "install writes user units for this host's enabled jobs"
+cp "$jobs/daily.toml" "$jobs/elsewhere.toml"; sed -i.bak 's/^name.*/name = "elsewhere"/; s/^host.*/host = "laptop"/' "$jobs/elsewhere.toml"; rm -f "$jobs/elsewhere.toml.bak"
+units="$SANDBOX/units"; mkdir -p "$units"
+printf '[Timer]\n' > "$units/scrubjay-job-gone.timer"
+out="$(SJ_JOB_UNIT_DIR="$units" SJ_JOB_SYSTEMCTL=echo bash "$J" install 2>&1)"
+assert_file "the service"  "$units/scrubjay-job-daily.service"
+assert_contains "it runs the job on schedule" "$(cat "$units/scrubjay-job-daily.service")" "sj-job.sh run daily --trigger schedule"
+assert_contains "the timer has the spec's when" "$(cat "$units/scrubjay-job-daily.timer")" "OnCalendar=Mon..Fri *-*-* 05:30:00"
+assert_no_file "no unit for another host's job" "$units/scrubjay-job-elsewhere.timer"
+assert_no_file "a unit for a gone job is pruned" "$units/scrubjay-job-gone.timer"
+assert_contains "the timer is enabled" "$out" "--user enable --now scrubjay-job-daily.timer"
+assert_contains "list says where each runs" "$(SJ_JOB_UNIT_DIR="$units" bash "$J" list)" "elsewhere"
+
+section "the catalogue row of a job run"
+. "$APP/bin/lib.sh"
+log="$SANDBOX/log"; : > "$log"
+printf '{"type":"user","message":{"role":"user","content":"/daily-outreach"},"cwd":"/w","sessionId":"s1"}\n' > "$SANDBOX/t.jsonl"
+SCRUBJAY_JOB=daily SCRUBJAY_RUN=20261130-053000-ab12 SCRUBJAY_TRIGGER=schedule SCRUBJAY_JOB_SESSION=s1 \
+  sj_log_row "$log" s1 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:30" ""
+# Its SessionStart reconciles other sessions with the same env: those are not the run.
+SCRUBJAY_JOB=daily SCRUBJAY_RUN=20261130-053000-ab12 SCRUBJAY_TRIGGER=schedule SCRUBJAY_JOB_SESSION=s1 \
+  sj_log_row "$log" s2 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:30" ""
+assert_eq "another session written in a run's env is not tagged" "0" "$(grep 'session=s2' "$log" | grep -c 'job=')"
+row="$(grep 'session=s1' "$log")"
+assert_contains "job fields"          "$row" " | job=daily | run=20261130-053000-ab12 | trigger=schedule"
+assert_contains "titled by job + day" "$row" '"daily · 2026-11-30"'
+sj_log_row "$log" s1 /w "$SANDBOX/t.jsonl" claude testhost "" "" refresh
+assert_contains "a refresh without the env keeps them" "$(grep "session=s1" "$log" | tail -n 1)" " | job=daily | run=20261130-053000-ab12"
+
+section "the viewer: /api/jobs reads the records, a node carries its job"
+cp "$log" "$SCRUBJAY_DATA/logs/testhost.log"
+out="$(python3 - "$APP" <<'PY'
+import json, sys, types
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/view")
+import sj_view as v
+r = v.sj.roots()
+st = types.SimpleNamespace(r=r, run_dir=Path.home() / ".scrubjay" / "run")
+j = {x["name"]: x for x in v.jobs(st)["jobs"]}
+rows = v._rows(r)
+n = v._node("s1", rows["s1"], v.Archive(r))
+starts = [x["start"] for x in j["daily"]["runs"]]
+print(json.dumps({"names": sorted(j), "runs": len(j["daily"]["runs"]), "sorted": starts == sorted(starts, reverse=True),
+                  "when": j["daily"]["spec"]["when"], "job": n["job"], "run": n["run"], "trigger": n["trigger"]}))
+PY
+)"
+assert_eq "both jobs, the remote one too" '["daily","elsewhere"]' "$(jq -c .names <<<"$out")"
+check "every run here, once (archive + local copy folded)" test "$(jq .runs <<<"$out")" -eq "$(ls "$HOME/.scrubjay/run/jobs/daily/"*.run | wc -l)"
+assert_eq "newest first"         "true" "$(jq -r .sorted <<<"$out")"
+assert_eq "the spec's when"      "Mon..Fri *-*-* 05:30:00" "$(jq -r .when <<<"$out")"
+assert_eq "the node's job"       "daily schedule" "$(jq -r '"\(.job) \(.trigger)"' <<<"$out")"
+
+finish

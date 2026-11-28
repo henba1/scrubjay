@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# Copyright (c) 2026 Hendrik Baacke. See LICENSE.
+
+"""The parts of bin/sj-job.sh that want a real parser: job specs (TOML) and run records (JSON).
+
+  sj-job.py spec <file.toml>                 the spec, checked and expanded, as one JSON object
+  sj-job.py record <meta.json> <stream>      the run record: meta + what the stream-json says
+
+A spec is authored config in <data>/jobs/<name>.toml. Every path in it may start with ~, and
+`{cwd}` in pre/notify/turns expands to the job's folder. Errors go to stderr, one per line, exit 2.
+Standard library only (tomllib: Python 3.11+).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+HARNESSES = {"claude"}                      # v1: the runner builds claude -p commands only
+EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+MODES = {"dontAsk", "acceptEdits", "plan", "manual"}   # never bypassPermissions or auto
+UNITS = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hr": 3600}
+
+
+def seconds(t: str) -> int | None:
+    """'120min', '2h', '90s', '600' -> seconds."""
+    m = re.fullmatch(r"\s*(\d+)\s*([a-z]*)\s*", str(t))
+    if not m or (m.group(2) and m.group(2) not in UNITS):
+        return None
+    return int(m.group(1)) * UNITS.get(m.group(2) or "s", 1)
+
+
+def spec(path: Path) -> tuple[dict, list[str]]:
+    import tomllib
+    errs: list[str] = []
+    try:
+        raw = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return {}, [f"{path.name}: {e}"]
+    s = dict(raw)
+    name = s.get("name") or path.stem
+    if name != path.stem:
+        errs.append(f"name '{name}' must match the file name '{path.stem}'")
+    if not NAME.match(name):
+        errs.append(f"name '{name}': lower-case letters, digits and '-' only")
+    for k in ("host", "cwd", "when", "prompt"):
+        if not isinstance(s.get(k), str) or not s.get(k).strip():
+            errs.append(f"'{k}' is required")
+    harness = s.get("harness", "claude")
+    if harness not in HARNESSES:
+        errs.append(f"harness '{harness}': only {', '.join(sorted(HARNESSES))} for now")
+    effort = s.get("effort", "")
+    if effort and effort not in EFFORTS:
+        errs.append(f"effort '{effort}': one of {', '.join(sorted(EFFORTS))}")
+    mode = s.get("permission_mode", "dontAsk")
+    if mode not in MODES:
+        errs.append(f"permission_mode '{mode}': one of {', '.join(sorted(MODES))} (a job never bypasses permissions)")
+    timeout = s.get("timeout", "60min")
+    tsec = seconds(timeout)
+    if not tsec:
+        errs.append(f"timeout '{timeout}': a number with s, min or h")
+    home = str(Path.home())
+    exp = lambda v: re.sub(r"^~(?=/|$)", home, v) if isinstance(v, str) else v  # noqa: E731
+    cwd = exp(s.get("cwd", ""))
+    sub = lambda v: exp(v).replace("{cwd}", cwd) if isinstance(v, str) else v  # noqa: E731
+    profile = s.get("profile", "")
+    if profile:
+        p = Path(exp(profile))
+        profile = str(p if p.is_absolute() else path.parent / p)
+        if not Path(profile).is_file():
+            errs.append(f"profile '{s.get('profile')}' not found ({profile})")
+    pre = s.get("pre", [])
+    if not (isinstance(pre, list) and all(isinstance(x, str) for x in pre)):
+        errs.append("'pre' is a list of commands")
+        pre = []
+    turns = s.get("turns", [])
+    if not (isinstance(turns, list) and all(isinstance(t, dict) and isinstance(t.get("prompt"), str) for t in turns)):
+        errs.append("each [[turns]] entry needs a 'prompt'")
+        turns = []
+    out = {
+        "name": name, "file": str(path), "description": s.get("description", ""),
+        "host": s.get("host", ""), "cwd": cwd, "harness": harness,
+        "model": s.get("model", ""), "effort": effort, "when": s.get("when", ""),
+        "timeout": str(timeout), "timeout_s": tsec or 0, "prompt": sub(s.get("prompt", "")),
+        "profile": profile, "permission_mode": mode,
+        "pre": [sub(x) for x in pre], "notify": sub(s.get("notify", "")),
+        "turns": [sub(t["prompt"]) for t in turns],
+        "enabled": bool(s.get("enabled", True)),
+    }
+    known = set(out) | {"profile"}
+    for k in raw:
+        if k not in known:
+            errs.append(f"unknown key '{k}'")
+    return out, errs
+
+
+def _events(stream: Path):
+    try:
+        with stream.open(errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("{"):
+                    try:
+                        yield json.loads(line)
+                    except ValueError:
+                        pass
+    except OSError:
+        return
+
+
+def record(meta: dict, stream: Path) -> dict:
+    """What the run did, from stream-json: one `result` event per claude invocation (the first
+    prompt, then each turn), its session from the `system/init` event before it."""
+    sessions, results, denied = [], [], []
+    for ev in _events(stream):
+        if ev.get("type") == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
+            if ev["session_id"] not in sessions:
+                sessions.append(ev["session_id"])
+        elif ev.get("type") == "result":
+            results.append(ev)
+            for d in ev.get("permission_denials") or []:
+                denied.append({"tool": d.get("tool_name", ""), "input": d.get("tool_input", {})})
+    usage: dict[str, int] = {}
+    for r in results:
+        for k, v in (r.get("usage") or {}).items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                usage[k] = usage.get(k, 0) + v
+    last = results[-1] if results else {}
+    rec = dict(meta)
+    rec["sessions"] = sessions or [s for s in [meta.get("session")] if s]
+    rec["turns"] = [{"subtype": r.get("subtype", ""), "is_error": bool(r.get("is_error")),
+                     "num_turns": r.get("num_turns"), "duration_ms": r.get("duration_ms")} for r in results]
+    rec["result"] = last.get("result", "")
+    rec["usage"] = usage
+    rec["cost_usd"] = round(sum(r.get("total_cost_usd") or 0 for r in results), 4)
+    rec["denied"] = denied
+    # A run claude finished but called an error is a failure, whatever its exit code said.
+    if rec.get("status") == "ok" and any(r.get("is_error") for r in results):
+        rec["status"] = "failed"
+        rec.setdefault("reason", "claude reported an error")
+    return rec
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[0] == "spec":
+        out, errs = spec(Path(argv[1]))
+        if errs:
+            for e in errs:
+                print(f"{Path(argv[1]).name}: {e}", file=sys.stderr)
+            return 2
+        print(json.dumps(out))
+        return 0
+    if len(argv) >= 3 and argv[0] == "record":
+        meta = json.loads(Path(argv[1]).read_text())
+        print(json.dumps(record(meta, Path(argv[2])), indent=1))
+        return 0
+    print(__doc__.strip(), file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
