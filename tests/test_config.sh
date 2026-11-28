@@ -160,6 +160,15 @@ check "shared AGENTS.md lands as a user rule" test -L "$CLAUDE_CONFIG_DIR/rules/
 check "the rule resolves to the data repo"   test -f "$CLAUDE_CONFIG_DIR/rules/shared-agents.md"
 check "commands still link (no regression)"  test -L "$CLAUDE_CONFIG_DIR/commands/sjrecall.md"
 
+# A sync runs at SessionStart while Claude Code reads ~/.claude/commands: a link that is already
+# right must not be removed and re-made, or a session can start without it.
+cmds_before="$(ls -li "$CLAUDE_CONFIG_DIR/commands")"
+ln -s "$SCRUBJAY_DATA/claude-md/commands/gone.md" "$CLAUDE_CONFIG_DIR/commands/gone.md"
+bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
+assert_eq "a re-sync leaves correct command links in place (same inodes)" "$cmds_before" "$(ls -li "$CLAUDE_CONFIG_DIR/commands")"
+check "a link whose source is gone is retracted" bash -c '! test -L "$1"' _ "$CLAUDE_CONFIG_DIR/commands/gone.md"
+check "no temp link is left behind" bash -c '! ls -a "$1" | grep -q "^\.sj-link"' _ "$CLAUDE_CONFIG_DIR/commands"
+
 before="$(ls -l "$CLAUDE_CONFIG_DIR/skills" "$CLAUDE_CONFIG_DIR/output-styles")"
 bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
 assert_eq "a second sync changes nothing" "$before" "$(ls -l "$CLAUDE_CONFIG_DIR/skills" "$CLAUDE_CONFIG_DIR/output-styles")"
