@@ -64,22 +64,16 @@ link() {  # link <src> <dst>
 # scrubjay gets them), the data repo holds personal ones, and both must coexist in one dir. Later
 # sources win on a name clash (so a personal command overrides the app's), and a REAL file the user
 # put there is never touched. Output styles use the same shape with a single source.
+#
+# Converges in place rather than clearing and relinking: this runs at SessionStart while Claude Code
+# is reading the same directory, and a session that read it mid-relink started without the commands
+# that happened to be missing. A link already right is not touched; one that changes is swapped by
+# rename; only links whose source is gone are removed.
 link_files() {  # link_files <dst-dir> <label> <src-dir>...
   local dst="$1" label="$2"; shift 2
   [ -L "$dst" ] && { rm -f "$dst"; }                 # was a single dir-symlink (old layout)
   mkdir -p "$dst"
-  ( shopt -s nullglob
-    for f in "$dst"/*.md; do [ -L "$f" ] && rm -f "$f"; done   # drop our stale links, keep real files
-    for srcdir in "$@"; do
-      [ -d "$srcdir" ] || continue
-      for src in "$srcdir"/*.md; do
-        local name; name="$(basename "$src")"
-        if [ -e "$dst/$name" ] && [ ! -L "$dst/$name" ]; then
-          echo "  SKIP  $(sj_pretty_path "$dst/$name") (real file)"; continue
-        fi
-        ln -sf "$src" "$dst/$name"
-      done
-    done )
+  _link_converge "$dst" file "$@"
   echo "  link  $(sj_pretty_path "$dst")/  ($label)"
 }
 
@@ -92,20 +86,60 @@ link_dirs() {  # link_dirs <dst-dir> <label> <src-dir>...
   local dst="$1" label="$2"; shift 2
   [ -L "$dst" ] && { rm -f "$dst"; }
   mkdir -p "$dst"
+  _link_converge "$dst" directory "$@"
+  echo "  link  $(sj_pretty_path "$dst")/  ($label)"
+}
+
+# The shared body. <kind> is file (*.md) or directory. For each name the LAST source dir that has
+# it, as that kind, wins.
+#
+# A changed link is made under a temp name OUTSIDE <dst> (so no loader scanning <dst> ever sees it)
+# and renamed over the old one, which is atomic: the name is never missing. `mv -T` (GNU) / `mv -h`
+# (BSD) rename onto the link itself, rather than into the directory it points at. Temps left by a
+# sync that died are swept; a live sync's are not.
+_link_converge() {  # _link_converge <dst-dir> file|directory <src-dir>...
+  local dst="$1" kind="$2"; shift 2
+  local tdir; tdir="$(dirname "$dst")/.sj-link-tmp"
   ( shopt -s nullglob
-    for f in "$dst"/*; do [ -L "$f" ] && rm -f "$f"; done      # drop our stale links, keep real dirs
+    local ours='*.md' glob='*.md' is=-f
+    [ "$kind" = directory ] && { ours='*'; glob='*/'; is=-d; }
+    winner() {  # winner <name> <src-dir>... -> the last <src-dir>/<name> of this kind
+      local name="$1" w="" d; shift
+      for d in "$@"; do [ -d "$d" ] && test "$is" "$d/$name" && w="$d/$name"; done
+      printf '%s' "$w"
+    }
+    swap() {  # swap <tmp> <dst>: rename the new link over the old one
+      mv -Tf "$1" "$2" 2>/dev/null || mv -hf "$1" "$2" 2>/dev/null || { rm -f "$2"; mv -f "$1" "$2"; }
+    }
+    local f name src cur tmp pid
+    mkdir -p "$tdir" || return 0
+    for f in "$tdir"/.sj-link.* "$dst"/.sj-link.*; do   # stale temps (and the old in-place ones)
+      [ -L "$f" ] || continue
+      pid="${f##*/}"; pid="${pid#.sj-link.}"; pid="${pid%%.*}"
+      case "$pid" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
+      [ "$pid" != "$$" ] && ! kill -0 "$pid" 2>/dev/null && rm -f "$f"
+    done
+    for f in "$dst"/$ours; do                        # retract our links whose source is gone
+      [ -L "$f" ] || continue
+      name="$(basename "$f")"
+      [ -n "$(winner "$name" "$@")" ] || rm -f "$f"
+    done
     for srcdir in "$@"; do
       [ -d "$srcdir" ] || continue
-      for src in "$srcdir"/*/; do
-        src="${src%/}"
-        local name; name="$(basename "$src")"
+      for src in "$srcdir"/$glob; do
+        src="${src%/}"; name="$(basename "$src")"
+        [ "$(winner "$name" "$@")" = "$src" ] || continue   # a later source has this name
         if [ -e "$dst/$name" ] && [ ! -L "$dst/$name" ]; then
-          echo "  SKIP  $(sj_pretty_path "$dst/$name") (real directory)"; continue
+          echo "  SKIP  $(sj_pretty_path "$dst/$name") (real $kind)"; continue
         fi
-        ln -sf "$src" "$dst/$name"
+        if [ -L "$dst/$name" ]; then
+          cur="$(readlink "$dst/$name")"
+          [ "$cur" = "$src" ] && continue
+        fi
+        tmp="$tdir/.sj-link.$$.$name"
+        rm -f "$tmp"; ln -s "$src" "$tmp" && swap "$tmp" "$dst/$name"
       done
     done )
-  echo "  link  $(sj_pretty_path "$dst")/  ($label)"
 }
 
 # Point a project's harness memory dir at the synced repo (<data>/memory/<host>/<project>/).
