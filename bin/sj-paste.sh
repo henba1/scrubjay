@@ -8,7 +8,8 @@
 # turns the clipboard into a path you can hand to an agent.
 #
 #   bin/sj-paste.sh                    paste the clipboard into the current project
-#   bin/sj-paste.sh --name diagram     name it (extension comes from the content type)
+#   bin/sj-paste.sh --name diagram     name it (extension comes from the content type); a bare
+#                                      `bin/sj-paste.sh diagram` does the same
 #   bin/sj-paste.sh -                  read stdin instead of the clipboard  (cat x.png | sj-paste -)
 #   bin/sj-paste.sh --dir              print this project's asset dir and exit
 #   bin/sj-paste.sh --list             list recent assets for this project
@@ -129,7 +130,8 @@ while [ $# -gt 0 ]; do
     --dir)  ACTION="dir" ;;
     --list) ACTION="list" ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) die "unknown argument '$1' (try --help)" ;;
+    -*) die "unknown argument '$1' (try --help)" ;;
+    *) NAME="${NAME:+$NAME-}$1" ;;   # bare words name it too: /sjpaste passes its arguments as they are
   esac
   shift
 done

@@ -364,12 +364,13 @@ doctor_sessions() {
 
 doctor_jobs() {
   head_ "jobs"
-  local here n s r st units any=0 sc="${SJ_JOB_SYSTEMCTL:-systemctl}"
+  local here n s r st units any=0 sc="${SJ_JOB_SYSTEMCTL:-systemctl}" tmp
+  tmp="$(mktemp)" || return 0   # the spec's errors, apart from the JSON a good one prints
   here="$(sj_host)"; units="${SJ_JOB_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
   for f in "$(sj_jobs_dir 2>/dev/null)"/*.toml; do
     [ -f "$f" ] || continue
     n="$(basename "$f" .toml)"
-    if ! s="$(sj_job_get "$n" 2>&1)"; then bad "job $n: the spec does not read: $(printf '%s' "$s" | head -n 1)" "fix $(sj_pretty_path "$f")"; continue; fi
+    if ! s="$(sj_job_get "$n" 2>"$tmp")"; then bad "job $n: the spec does not read: $(head -n 1 "$tmp")" "fix $(sj_pretty_path "$f")"; continue; fi
     [ "$(printf '%s' "$s" | jq -r .host)" = "$here" ] || continue
     any=1
     if [ "$(printf '%s' "$s" | jq -r .enabled)" != true ]; then note "job $n: disabled in its spec"; continue; fi
@@ -384,6 +385,7 @@ doctor_jobs() {
       case "$st" in ok*|skipped*) ok "job $n: last run $st" ;; *) bad "job $n: last run $st" "sj job log $n" ;; esac
     fi
   done
+  rm -f "$tmp"
   if [ "$any" = 0 ]; then note "no jobs run on $here"; return 0; fi
   if sj_has loginctl && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
     bad "linger is off: timers do not fire after a reboot until you log in" "sudo loginctl enable-linger $(id -un)"

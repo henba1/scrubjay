@@ -13,7 +13,8 @@ sj job log <name> [<run-id>]    # a run's record
 sj job install                  # systemd user timers for this host's jobs
 ```
 
-`/sjjob` does the same from a session.
+`/sjjob` does the same from a session. There, `run` starts in the background, so it outlives the
+session and inherits none of its environment.
 
 ## The spec
 
@@ -101,9 +102,9 @@ The catalogue row of a run carries `job=`, `run=` and `trigger=`, and is titled
 
 `sj job install` writes `~/.config/systemd/user/scrubjay-job-<name>.{service,timer}` for every
 enabled job whose host is this machine, enables the timers, and removes the units of jobs that are
-gone, disabled or moved to another host. Run it again after you change a spec's `when` or
-`timeout`. Timers are `Persistent`, so a run missed while the machine was off happens at the next
-boot.
+gone, disabled or moved to another host. Run it again after you change a spec's `when`. The unit
+has no start timeout of its own: the runner times each claude call, so the record is always written.
+Timers are `Persistent`, so a run missed while the machine was off happens at the next boot.
 
 User timers only fire while your user manager runs. Enabling linger once keeps it running with
 nobody logged in, and needs root:

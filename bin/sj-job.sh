@@ -7,8 +7,9 @@
 #
 #   usage: sj job list                         every job, the host that runs it, when
 #          sj job show <name>                  the spec as read, and the command a run would start
-#          sj job run <name> [--trigger manual|schedule] [--dry-run]
-#                                              one run now, on this host (the job's own host only)
+#          sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach]
+#                                              one run now, on this host (the job's own host only);
+#                                              --detach: in the background, outliving the caller
 #          sj job status [<name>]              the last run of each job here, and the next one
 #          sj job log <name> [<run-id>]        a run's record (the latest by default)
 #          sj job install [--dry-run]          systemd user timers for this host's jobs; prunes ours
@@ -111,11 +112,12 @@ cmd_show() {
 
 # ---- run ----------------------------------------------------------------------------------------
 cmd_run() {
-  local n="" trigger=manual dry=0
+  local n="" trigger=manual dry=0 detach=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --trigger) trigger="${2:?}"; shift 2 ;;
       --dry-run) dry=1; shift ;;
+      --detach)  detach=1; shift ;;
       -*) die "unknown option '$1'" 2 ;;
       *) n="$1"; shift ;;
     esac
@@ -127,12 +129,24 @@ cmd_run() {
   [ "$host" = "$here" ] || die "'$n' runs on $host, not here ($here)" 3
   [ "$(jf "$s" .harness)" = claude ] || die "only claude jobs run for now" 2
 
+  # From a session (/sjjob run): the run outlives it, in its own session, with none of its env.
+  if [ "$detach" = 1 ] && [ "$dry" = 0 ]; then
+    local log; log="$(sj_runs_dir)/$n/detached.log"; mkdir -p "${log%/*}"
+    if sj_has setsid; then setsid bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" >> "$log" 2>&1 </dev/null &
+    else nohup bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" >> "$log" 2>&1 </dev/null & fi
+    say "started $n in the background (pid $!); how it goes: sj job status $n, sj job log $n"
+    return 0
+  fi
+  # The agent is its own session, not a child of whichever one started it.
+  unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID SCRUBJAY_SESSION_ID
+
   local rid sid dir work rec stream
   rid="$(date +%Y%m%d-%H%M%S)-$(printf '%04x' $((RANDOM)))"
   sid="$(new_uuid)" || die "python3 is needed for a session id"
   dir="$(sj_runs_dir)/$n"; work="$dir/$rid"; rec="$dir/$rid.run"; stream="$dir/$rid.stream"
   local -a pre=() turns=()
-  while IFS= read -r w; do pre+=("$w"); done < <(jf "$s" '.pre[]')
+  # NUL-separated: one pre entry is one command, even when it spans lines.
+  while IFS= read -r -d '' w; do pre+=("$w"); done < <(printf '%s' "$s" | jq -j '.pre[] + "\u0000"')
   while IFS= read -r w; do turns+=("$w"); done < <(jf "$s" '.turns[] | gsub("\n"; " ")')
   local -a env=(SCRUBJAY_JOB="$n" SCRUBJAY_RUN="$rid" SCRUBJAY_TRIGGER="$trigger" SCRUBJAY_JOB_DIR="$work"
                 SCRUBJAY_JOB_SESSION="$sid"
@@ -221,7 +235,7 @@ last_run() {  # run ids start with the time, so the last in glob order is the la
 
 next_due() {  # next_due <name> — the timer's next elapse, or empty
   sj_has "$SYSTEMCTL" || return 0
-  "$SYSTEMCTL" --user show "$(unit_name "$1").timer" -p NextElapseUSecRealtime --value 2>/dev/null | grep -v '^n/a$\|^$' || true
+  "$SYSTEMCTL" --user show "$(unit_name "$1").timer" -p NextElapseUSecRealtime --value 2>/dev/null | grep -Ev '^(n/a)?$' || true
 }
 
 cmd_status() {
@@ -250,7 +264,12 @@ cmd_log() {
 }
 
 # ---- systemd user units --------------------------------------------------------------------------
-service_text() {  # service_text <name> <timeout_s>
+# One systemd word, quoted: a path with spaces stays one word, and % is not a specifier.
+sd_q() { local v="${1//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//%/%%}"; printf '"%s"' "$v"; }
+
+# No start timeout of its own: the script times each claude call, and a unit limit shorter than the
+# whole run (pre + prompt + every turn + notify) would kill it before it writes its record.
+service_text() {  # service_text <name>
   cat <<UNIT
 [Unit]
 Description=scrubjay job $1
@@ -258,9 +277,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-Environment=PATH=$PATH
-ExecStart=$APP/bin/sj-job.sh run $1 --trigger schedule
-TimeoutStartSec=$(( $2 + 600 ))
+Environment=$(sd_q "PATH=$PATH")
+ExecStart=$(sd_q "$APP/bin/sj-job.sh") run $1 --trigger schedule
+TimeoutStartSec=infinity
 UNIT
 }
 timer_text() {  # timer_text <name> <oncalendar>
@@ -292,11 +311,11 @@ cmd_install() {
     want+=("$n")
     local u; u="$(unit_name "$n")"
     if [ "$DRY" = 1 ]; then
-      echo "# $UNIT_DIR/$u.service"; service_text "$n" "$(jf "$s" .timeout_s)"
+      echo "# $UNIT_DIR/$u.service"; service_text "$n"
       echo "# $UNIT_DIR/$u.timer"; timer_text "$n" "$when"
     else
       mkdir -p "$UNIT_DIR"
-      service_text "$n" "$(jf "$s" .timeout_s)" > "$UNIT_DIR/$u.service"
+      service_text "$n" > "$UNIT_DIR/$u.service"
       timer_text "$n" "$when" > "$UNIT_DIR/$u.timer"
     fi
     changed=1
@@ -357,6 +376,12 @@ case "$cmd" in
   install)  cmd_install "$@" ;;
   remove)   cmd_remove "$@" ;;
   enable|disable) cmd_toggle "$cmd" "$@" ;;
+  # /sjjob passes its arguments as they are: nothing is status, and a run never blocks the session.
+  slash)    case "${1:-}" in
+              '') cmd_status ;;
+              run) shift; case " $* " in *" --dry-run "*) cmd_run "$@" ;; *) cmd_run "$@" --detach ;; esac ;;
+              *) exec bash "${BASH_SOURCE[0]}" "$@" ;;
+            esac ;;
   help|-h|--help|'') usage ;;
   *) die "unknown command '$cmd' (list, show, run, status, log, install, remove, enable, disable)" 2 ;;
 esac

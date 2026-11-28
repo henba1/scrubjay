@@ -24,7 +24,9 @@ when    = "Mon..Fri *-*-* 05:30:00"
 timeout = "2min"
 prompt  = "/daily-outreach"
 profile = "profiles/p.json"
-pre     = ["echo pre-ran > {cwd}/pre.txt"]
+pre     = ["echo pre-ran > {cwd}/pre.txt", """if true; then
+  echo multi >> {cwd}/pre.txt
+fi"""]
 notify  = "cat > $SANDBOX/notified.json"
 [[turns]]
 prompt  = "Re-check the batch in {cwd}."
@@ -35,7 +37,7 @@ mkdir -p "$SANDBOX/stubbin"
 cat > "$SANDBOX/stubbin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SANDBOX/claude.calls"
-printf 'job=%s run=%s trigger=%s dir=%s push=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" >> "$SANDBOX/claude.env"
+printf 'job=%s run=%s trigger=%s dir=%s push=%s parent=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" >> "$SANDBOX/claude.env"
 sid=""; prev=""; for a in "$@"; do case "$prev" in --session-id|--resume) sid="$a" ;; esac; prev="$a"; done
 case "${STUB_JOB:-ok}" in slow) sleep 30 ;; fail) echo boom >&2; exit 3 ;; esac
 echo '{"type":"system","subtype":"init","session_id":"'"$sid"'"}'
@@ -58,6 +60,12 @@ err="$(. "$APP/bin/lib.sh"; sj_job_get bad 2>&1 >/dev/null)"
 assert_contains "bypassPermissions is refused" "$err" "never bypasses"
 assert_contains "a bad timeout is named"       "$err" "timeout 'soon'"
 assert_contains "an unknown key is named"      "$err" "unknown key 'colour'"
+printf 'name=5\nhost=["a"]\ncwd="/x"\nwhen="d"\nprompt="p"\nenabled="false"\n' > "$jobs/typed.toml"
+err="$(. "$APP/bin/lib.sh"; sj_job_get typed 2>&1 >/dev/null)"
+assert_contains "a wrong type is named, not a traceback" "$err" "'name' must be a string"
+assert_contains "enabled = \"false\" is refused, not read as true" "$err" "'enabled' must be true or false"
+check_fails "  …and no traceback" bash -c 'grep -q Traceback <<<"$1"' _ "$err"
+rm -f "$jobs/typed.toml"
 check_fails "a name that is a path is refused" bash -c '. "$1/bin/lib.sh"; sj_job_get ../etc 2>/dev/null' _ "$APP"
 rm -f "$jobs/bad.toml"
 
@@ -78,8 +86,10 @@ check_fails "CLAUDE_HOST=laptop refuses" env CLAUDE_HOST=laptop bash "$J" run da
 assert_no_file "and starts nothing" "$SANDBOX/claude.calls"
 
 section "a run: pre, the prompt, the turn, a record, relayed, notified"
-bash "$J" run daily >/dev/null 2>&1; rc=$?
+CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=outer bash "$J" run daily >/dev/null 2>&1; rc=$?
 assert_eq "exit 0" "0" "$rc"
+assert_eq "a multi-line pre is one command" "pre-ran multi" "$(tr '\n' ' ' < "$SANDBOX/work/pre.txt" | sed 's/ $//')"
+assert_contains "the agent does not inherit the calling session" "$(head -n 1 "$SANDBOX/claude.env")" "parent="
 assert_file "pre ran in the job's folder" "$SANDBOX/work/pre.txt"
 assert_eq "two claude calls (prompt + turn)" "2" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
 sid="$(head -n 1 "$SANDBOX/claude.calls" | sed 's/.*--session-id \([^ ]*\).*/\1/')"
@@ -142,12 +152,24 @@ units="$SANDBOX/units"; mkdir -p "$units"
 printf '[Timer]\n' > "$units/scrubjay-job-gone.timer"
 out="$(SJ_JOB_UNIT_DIR="$units" SJ_JOB_SYSTEMCTL=echo bash "$J" install 2>&1)"
 assert_file "the service"  "$units/scrubjay-job-daily.service"
-assert_contains "it runs the job on schedule" "$(cat "$units/scrubjay-job-daily.service")" "sj-job.sh run daily --trigger schedule"
+assert_contains "it runs the job on schedule" "$(cat "$units/scrubjay-job-daily.service")" 'sj-job.sh" run daily --trigger schedule'
+assert_contains "no start timeout of its own" "$(cat "$units/scrubjay-job-daily.service")" "TimeoutStartSec=infinity"
+assert_contains "the script path is quoted" "$(cat "$units/scrubjay-job-daily.service")" "ExecStart=\"$APP/bin/sj-job.sh\""
 assert_contains "the timer has the spec's when" "$(cat "$units/scrubjay-job-daily.timer")" "OnCalendar=Mon..Fri *-*-* 05:30:00"
 assert_no_file "no unit for another host's job" "$units/scrubjay-job-elsewhere.timer"
 assert_no_file "a unit for a gone job is pruned" "$units/scrubjay-job-gone.timer"
 assert_contains "the timer is enabled" "$out" "--user enable --now scrubjay-job-daily.timer"
 assert_contains "list says where each runs" "$(SJ_JOB_UNIT_DIR="$units" bash "$J" list)" "elsewhere"
+
+section "/sjjob: nothing is status, a run goes to the background"
+assert_contains "no arguments: status" "$(bash "$J" slash 2>&1)" "JOB"
+assert_contains "log passes through" "$(bash "$J" slash log daily 2>&1)" '"job": "daily"'
+: > "$SANDBOX/claude.calls"; : > "$SANDBOX/notified.json"
+out="$(bash "$J" slash run daily 2>&1)"
+assert_contains "run says it started in the background" "$out" "started daily in the background"
+for _ in $(seq 50); do [ -s "$SANDBOX/notified.json" ] && break; sleep 0.2; done
+assert_eq "  …and the run happened" "ok" "$(jq -r .status "$SANDBOX/notified.json" 2>/dev/null)"
+assert_contains "a dry run stays in the foreground" "$(bash "$J" slash run daily --dry-run 2>&1)" "claude -p --session-id"
 
 section "the catalogue row of a job run"
 . "$APP/bin/lib.sh"

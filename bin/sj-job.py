@@ -42,6 +42,18 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     except (OSError, tomllib.TOMLDecodeError) as e:
         return {}, [f"{path.name}: {e}"]
     s = dict(raw)
+    # Every scalar has one type; a wrong one is named here, never a traceback further down.
+    for k in ("name", "description", "host", "cwd", "harness", "model", "effort", "when", "prompt",
+              "profile", "permission_mode", "notify"):
+        if k in s and not isinstance(s[k], str):
+            errs.append(f"'{k}' must be a string")
+            s.pop(k)
+    if "timeout" in s and not isinstance(s["timeout"], (str, int)):
+        errs.append("'timeout' must be a string like \"120min\"")
+        s.pop("timeout")
+    if "enabled" in s and not isinstance(s["enabled"], bool):
+        errs.append("'enabled' must be true or false (not a string)")
+        s["enabled"] = False
     name = s.get("name") or path.stem
     if name != path.stem:
         errs.append(f"name '{name}' must match the file name '{path.stem}'")
@@ -60,7 +72,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     if mode not in MODES:
         errs.append(f"permission_mode '{mode}': one of {', '.join(sorted(MODES))} (a job never bypasses permissions)")
     timeout = s.get("timeout", "60min")
-    tsec = seconds(timeout)
+    tsec = seconds(timeout) if not isinstance(timeout, bool) else None
     if not tsec:
         errs.append(f"timeout '{timeout}': a number with s, min or h")
     home = str(Path.home())
@@ -89,7 +101,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         "profile": profile, "permission_mode": mode,
         "pre": [sub(x) for x in pre], "notify": sub(s.get("notify", "")),
         "turns": [sub(t["prompt"]) for t in turns],
-        "enabled": bool(s.get("enabled", True)),
+        "enabled": s.get("enabled", True) is True,
     }
     known = set(out) | {"profile"}
     for k in raw:
