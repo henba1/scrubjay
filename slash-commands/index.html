@@ -637,6 +637,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../transports/" class="md-nav__link">
         
   
@@ -731,10 +758,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_15" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_16" >
         
           
-          <label class="md-nav__link" for="__nav_15" id="__nav_15_label" tabindex="">
+          <label class="md-nav__link" for="__nav_16" id="__nav_16_label" tabindex="">
             
   
   
@@ -752,8 +779,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_15_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_15">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_16">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1092,6 +1119,11 @@ injects it directly with no tool call at all.</p>
 <td><code>/sjview [project\|stop\|status]</code></td>
 <td>—</td>
 <td><strong>See every session in your browser</strong> (runs <code>bin/sj-view.sh</code>), as a map or a timeline: what ran, what is still running, what it changed, and the command that continues it. Nothing runs until you ask: it starts a small local server and stops on <code>/sjview stop</code>, the page's Stop button, or after 30 minutes unused. See <a href="../session-viewer/">The session viewer</a>.</td>
+</tr>
+<tr>
+<td><code>/sjjob [list\|status\|log\|run\|show] …</code></td>
+<td><code>bin/sj-job.sh</code></td>
+<td><strong>Scheduled agent runs.</strong> With no argument it shows how each job's last run went (<code>status</code>), and <code>log &lt;name&gt;</code> shows a run's record: its reason, its last reply and the tool calls its profile denied. <code>run &lt;name&gt;</code> starts one now, and <code>--dry-run</code> prints the exact command instead. See <a href="../jobs/">Jobs</a>.</td>
 </tr>
 <tr>
 <td><code>/sjdoctor [section…]</code></td>
