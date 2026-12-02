@@ -157,6 +157,8 @@ assert_contains "no start timeout of its own" "$(cat "$units/scrubjay-job-daily.
 assert_contains "the script path is quoted" "$(cat "$units/scrubjay-job-daily.service")" "ExecStart=\"$APP/bin/sj-job.sh\""
 assert_contains "the timer has the spec's when" "$(cat "$units/scrubjay-job-daily.timer")" "OnCalendar=Mon..Fri *-*-* 05:30:00"
 assert_no_file "no unit for another host's job" "$units/scrubjay-job-elsewhere.timer"
+SJ_JOB_UNIT_DIR="$units" SJ_JOB_SYSTEMCTL=echo SJ_JOB_CLAUDE="$SANDBOX/stubbin/claude" PATH=/usr/bin:/bin bash "$J" install >/dev/null 2>&1
+assert_contains "a minimal PATH still gets claude's folder" "$(cat "$units/scrubjay-job-daily.service")" "PATH=$SANDBOX/stubbin:$HOME/.local/bin:/usr/bin:/bin\""
 assert_no_file "a unit for a gone job is pruned" "$units/scrubjay-job-gone.timer"
 assert_contains "the timer is enabled" "$out" "--user enable --now scrubjay-job-daily.timer"
 assert_contains "list says where each runs" "$(SJ_JOB_UNIT_DIR="$units" bash "$J" list)" "elsewhere"

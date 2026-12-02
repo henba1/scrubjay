@@ -269,6 +269,16 @@ sd_q() { local v="${1//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//%/%%}"; printf '"%s
 
 # No start timeout of its own: the script times each claude call, and a unit limit shorter than the
 # whole run (pre + prompt + every turn + notify) would kill it before it writes its record.
+# The PATH a unit runs with: the caller's, plus claude's own folder and ~/.local/bin, so an install
+# from a shell with systemd's minimal PATH still finds claude (that failed with exit 127).
+unit_path() {
+  local p="$PATH" d c
+  c="$(type -P "$CLAUDE_BIN" 2>/dev/null || true)"
+  for d in "$HOME/.local/bin" ${c:+"$(dirname "$c")"}; do
+    case ":$p:" in *":$d:"*) ;; *) p="$d:$p" ;; esac
+  done
+  printf '%s' "$p"
+}
 service_text() {  # service_text <name>
   cat <<UNIT
 [Unit]
@@ -277,7 +287,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-Environment=$(sd_q "PATH=$PATH")
+Environment=$(sd_q "PATH=$(unit_path)")
 ExecStart=$(sd_q "$APP/bin/sj-job.sh") run $1 --trigger schedule
 TimeoutStartSec=infinity
 UNIT
