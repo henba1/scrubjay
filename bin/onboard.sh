@@ -404,29 +404,28 @@ if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_NOTIFY' "$CFG"; then
 fi
 
 # ---- 7g) a push to the phone when an agent waits and nobody is attached --------------------------
-# bin/sj-notify.sh, through the user's own ntfy server. Asked once: any SCRUBJAY_NTFY line, the
-# commented example included, means it was. Preset SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC to answer
-# it unattended. The topic is a capability (whoever knows it reads and publishes), so it goes to this
-# machine's config alone, is read without echo, and is never printed.
-if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_NTFY' "$CFG"; then
+# bin/sj-notify.sh setup, through the user's own ntfy server. Asked once: any SCRUBJAY_NTFY line, the
+# commented example included, means it was — unless SCRUBJAY_NTFY_URL is preset and the config has no
+# live URL yet, which is how an agent turns it on later. Preset SCRUBJAY_NTFY_URL to answer it
+# unattended; the topic is then random (or a preset SCRUBJAY_NTFY_TOPIC). The topic is a capability
+# (whoever knows it reads and publishes), so it is read without echo, passed in the environment, and
+# never printed.
+# shellcheck disable=SC2016  # a literal ${ in the grep pattern
+if [ -f "$CFG" ] && { ! grep -q 'SCRUBJAY_NTFY' "$CFG" ||
+     { [ -n "${SCRUBJAY_NTFY_URL:-}" ] && ! grep -q '^: "${SCRUBJAY_NTFY_URL:=' "$CFG"; }; }; then
   _ntfy_url="${SCRUBJAY_NTFY_URL:-}"; _ntfy_topic="${SCRUBJAY_NTFY_TOPIC:-}"
   if [ -z "$_ntfy_url" ] && [ -t 0 ] && confirm "push to your phone (ntfy) when an agent waits for you and nobody is attached?" N; then
     read -r -p "  ntfy server URL (e.g. http://192.168.1.10:8080): " _ntfy_url || _ntfy_url=""
-    if [ -n "$_ntfy_url" ]; then read -r -s -p "  topic (hidden): " _ntfy_topic || _ntfy_topic=""; echo; fi
+    if [ -n "$_ntfy_url" ]; then
+      read -r -s -p "  topic (hidden; Enter for a random one, which is best): " _ntfy_topic || _ntfy_topic=""; echo
+    fi
   fi
-  # Written into a `: "${VAR:=…}"` line the config sources, so nothing that could end the quotes.
-  case "$_ntfy_url" in http://*|https://*) case "$_ntfy_url" in *[\"\'\`\$\\\ ]*) _ntfy_url="" ;; esac ;; *) _ntfy_url="" ;; esac
-  case "$_ntfy_topic" in ''|*[!A-Za-z0-9_-]*) _ntfy_topic="" ;; esac
-  if [ -n "$_ntfy_url" ] && [ -n "$_ntfy_topic" ]; then
-    # shellcheck disable=SC2016  # the config's own ${VAR:=…} form, written as it is
-    printf ': "${SCRUBJAY_NTFY_URL:=%s}"\n: "${SCRUBJAY_NTFY_TOPIC:=%s}"\n' "$_ntfy_url" "$_ntfy_topic" >> "$CFG"
-    chmod 600 "$CFG" 2>/dev/null
+  if [ -n "$_ntfy_url" ] && SCRUBJAY_NTFY_TOPIC="$_ntfy_topic" bash "$APP/bin/sj-notify.sh" setup "$_ntfy_url"; then
     ok "agents push to your phone when they wait and nobody is attached (SCRUBJAY_PUSH=detached)"
-    info "Check it: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh test-push. The phone has to reach the server: one behind a VPN needs the VPN always on"
-  else
+  elif ! grep -q 'SCRUBJAY_NTFY' "$CFG"; then
     # shellcheck disable=SC2016
     printf '# phone push (bin/sj-notify.sh, docs: day-to-day, Push to your phone): uncomment, with your ntfy\n# server and a topic of your own — whoever knows the topic can read and send your pushes.\n# : "${SCRUBJAY_NTFY_URL:=http://ntfy.example:8080}"\n# : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"\n# : "${SCRUBJAY_NTFY_TOKEN:=<an ntfy access token, if the server wants one>}"\n' >> "$CFG"
-    info "No phone push. Later: the commented SCRUBJAY_NTFY_* lines in $(sj_pretty_path "$CFG")"
+    info "No phone push. Later: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh setup <ntfy-url>"
   fi
 fi
 

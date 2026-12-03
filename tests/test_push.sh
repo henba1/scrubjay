@@ -209,4 +209,40 @@ assert_contains "none configured: a note" "$(bash "$APP/bin/sj-doctor.sh" harnes
 assert_contains "half configured: a failure" "$(SCRUBJAY_NTFY_URL=http://x bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "SCRUBJAY_NTFY_TOPIC is not set"
 assert_contains "a bad mode: a failure" "$(SCRUBJAY_NTFY_URL=http://x SCRUBJAY_NTFY_TOPIC=t SCRUBJAY_PUSH=yes bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "is not off, detached or always"
 
+section "setup: a random topic into the config, never printed"
+C="$HOME/.config/scrubjay/config"
+cfg_vals() {  # URL|TOPIC as the config sets them
+  # shellcheck source=/dev/null
+  . "$C"; echo "$SCRUBJAY_NTFY_URL|$SCRUBJAY_NTFY_TOPIC"
+}
+# shellcheck disable=SC2016
+printf ': "${SCRUBJAY_NOTIFY:=on}"\n# : "${SCRUBJAY_NTFY_URL:=http://ntfy.example:8080}"\n# : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"\n# : "${SCRUBJAY_NTFY_TOKEN:=<token>}"\n' > "$C"
+out="$(bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 2>&1)"; rc=$?
+assert_eq "exits 0" 0 "$rc"
+got="$(cfg_vals)"
+assert_eq "the URL is live" "http://ntfy.example:8080" "${got%%|*}"
+gen="${got#*|}"
+case "$gen" in sj-????????????????????????????????) _ok "a random topic: sj- and 32 hex" ;; *) _no "a random topic: sj- and 32 hex" "$gen" ;; esac
+case "$out" in *"$gen"*) _no "the topic is not printed" "$out" ;; *) _ok "the topic is not printed" ;; esac
+assert_contains "the server is checked" "$out" "the server answers its health check"
+assert_contains "the phone's steps" "$out" "Use another server"
+assert_eq "the commented examples replaced, not added to" 1 "$(grep -c 'SCRUBJAY_NTFY_TOPIC' "$C")"
+# shellcheck disable=SC2016
+assert_contains "the token line left alone" "$(cat "$C")" '# : "${SCRUBJAY_NTFY_TOKEN:=<token>}"'
+assert_contains "the rest kept" "$(cat "$C")" 'SCRUBJAY_NOTIFY:=on'
+assert_eq "the config is the owner's alone" 600 "$(stat -c %a "$C" 2>/dev/null || stat -f %Lp "$C")"
+bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:9090 >/dev/null 2>&1
+got="$(cfg_vals)"
+assert_eq "re-run: a new URL, the same topic" "http://ntfy.example:9090|$gen" "$got"
+: > "$C"
+SCRUBJAY_NTFY_TOPIC="$TOPIC" bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 >/dev/null 2>&1
+assert_eq "a preset topic is used, and appended" "$TOPIC" "$(t="$(cfg_vals)"; echo "${t#*|}")"
+out="$(STUB_HTTP=fail bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 2>&1)"
+assert_contains "a server that does not answer: said, still set up" "$out" "does not answer its health check"
+: > "$C"
+check_fails "no URL: fails" bash "$APP/bin/sj-notify.sh" setup
+check_fails "not a URL: fails" bash "$APP/bin/sj-notify.sh" setup 'ntfy.example"; rm -rf ~'
+check_fails "a bad topic: fails" env SCRUBJAY_NTFY_TOPIC='a b' bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080
+assert_eq "nothing written on failure" "" "$(cat "$C")"
+
 finish

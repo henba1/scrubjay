@@ -10,6 +10,10 @@
 #                                  push to the phone, if nobody is looking (bin/sj-live.sh calls this)
 #          sj-notify.sh test-push  send a test push now and say whether the server took it
 #          sj-notify.sh health     0 when the ntfy server answers its health check (posts nothing)
+#          sj-notify.sh setup [url]
+#                                  turn the push on: server URL and topic into the config (a random
+#                                  topic unless SCRUBJAY_NTFY_TOPIC is set), check the server, print
+#                                  the phone's steps. Re-runnable; keeps a topic already there
 #
 # bin/sj-live.sh calls it when a lease goes to idle or waiting from a turn, so every harness that keeps
 # a lease notifies without code of its own.
@@ -167,8 +171,54 @@ attach: $how"
   return 0
 }
 
+# setup [url] — the config's URL and topic lines replaced in place (the commented examples included),
+# else appended. The topic reaches awk through the environment, not argv, and is never printed: the
+# human reads it from the config in a terminal of their own, so an agent driving this never sees it.
+setup() {
+  local url="${1:-${SCRUBJAY_NTFY_URL:-}}" topic="${SCRUBJAY_NTFY_TOPIC:-}" cfg="$HOME/.config/scrubjay/config" tmp
+  # Both land in a `: "${VAR:=…}"` line the config sources, so nothing that could end the quotes.
+  case "$url" in http://*|https://*) case "$url" in *[\"\'\`\$\\\ ]*) url="" ;; esac ;; *) url="" ;; esac
+  [ -n "$url" ] || { echo "sj-notify: setup needs the ntfy server's URL (http:// or https://), e.g. setup http://192.168.1.10:8080" >&2; return 1; }
+  case "$topic" in
+    '') topic="sj-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" ;;
+    *[!A-Za-z0-9_-]*) echo "sj-notify: SCRUBJAY_NTFY_TOPIC may hold only letters, digits, - and _" >&2; return 1 ;;
+  esac
+  mkdir -p "${cfg%/*}"; touch "$cfg"; chmod 600 "$cfg"
+  tmp="$(umask 077; mktemp "$cfg.XXXXXX")" || return 1
+  # shellcheck disable=SC2016  # the config's own ${VAR:=…} form, written as it is
+  SJ_U="$url" SJ_T="$topic" awk '
+    function line(k, v) { return ": \"${SCRUBJAY_NTFY_" k ":=" v "}\"" }
+    /^#? *: "\$\{SCRUBJAY_NTFY_URL:=/   { if (!u++) print line("URL", ENVIRON["SJ_U"]);   next }
+    /^#? *: "\$\{SCRUBJAY_NTFY_TOPIC:=/ { if (!t++) print line("TOPIC", ENVIRON["SJ_T"]); next }
+    { print }
+    END { if (!u) print line("URL", ENVIRON["SJ_U"]); if (!t) print line("TOPIC", ENVIRON["SJ_T"]) }
+  ' "$cfg" > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$cfg" || { rm -f "$tmp"; return 1; }
+  echo "✓ phone push on: $url, topic in $(sj_pretty_path "$cfg") (${#topic} chars, not shown)"
+  SCRUBJAY_NTFY_URL="$url"
+  case "$(http get v1/health)" in
+    *'"healthy":true'*) echo "✓ the server answers its health check" ;;
+    *) echo "! the server at $url does not answer its health check from here — is ntfy running, and reachable?" ;;
+  esac
+  cat <<EOF
+
+On your phone:
+  1. Install the ntfy app (App Store, Google Play or F-Droid).
+  2. Read the topic in a terminal of your own — not through an agent, and not pasted into a chat:
+       grep SCRUBJAY_NTFY_TOPIC $(sj_pretty_path "$cfg")
+  3. In the app: + → that topic → "Use another server" → $url
+  4. The phone has to reach $url. Behind a VPN, keep the VPN always on (WireGuard on iOS: On-Demand).
+     iPhone with a server of your own: the server needs upstream-base-url: "https://ntfy.sh" in its
+     server.yml, or iOS shows a push only once the app is opened.
+  5. Then: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh test-push
+EOF
+}
+
 case "${1:-}" in
   test) bell "$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')" ;;
+  setup)
+    . "$APP/bin/lib.sh"; sj_load_config
+    setup "${2:-}" || exit 1 ;;
   push)
     shift; . "$APP/bin/lib.sh"; sj_load_config
     push "$@" >/dev/null 2>&1 ;;

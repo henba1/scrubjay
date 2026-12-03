@@ -153,9 +153,14 @@ Steps:
    `bin/sj-mount.sh` — see below); which coding harnesses to sync config into (`SCRUBJAY_HARNESSES` — onboard
    auto-detects installed ones via each adapter's PATH-based `sjh_present`, so you usually only
    set this to override, e.g. an opencode that isn't on PATH yet); whether to ring the terminal bell
-   when an agent finishes a turn (`SCRUBJAY_NOTIFY=on|off`); an ntfy server and topic for phone pushes
-   (`SCRUBJAY_NTFY_URL`, `SCRUBJAY_NTFY_TOPIC` — the user's own choice of topic, which is a secret: ask
-   them to put it in the config themselves rather than pasting it into chat); and whether to enable
+   when an agent finishes a turn (`SCRUBJAY_NOTIFY=on|off`); whether to push to their phone when an agent
+   waits and nobody is attached — ask only for their ntfy server's URL (`SCRUBJAY_NTFY_URL`). Onboard
+   then writes a random topic it never prints. Never ask for the topic, never set
+   `SCRUBJAY_NTFY_TOPIC` yourself, and never read it from the config: it is a secret. Tell the user to
+   read it in a terminal of their own (`grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`) and
+   subscribe to it in the ntfy app, and relay the phone steps onboard prints (on an iPhone the server
+   needs `upstream-base-url`). On a machine that is already onboarded, `bin/sj-notify.sh setup <url>`
+   does the same on its own; and whether to enable
    cross-machine memory (on the `git` backend this puts real filesystem paths in a private GitHub
    repo — surface that trade-off, don't just enable it).
 2. **Confirm, then run non-interactively** from the clone, e.g.:
