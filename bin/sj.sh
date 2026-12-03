@@ -13,6 +13,8 @@
 #          sj view [<sid|sid8>|<project>]        the session map in a browser, on that session or project
 #          sj where <sid|sid8>                   the tmux session holding it here (for scripts and ssh)
 #          sj job …                              scheduled agent runs (bin/sj-job.sh; sj job help)
+#          sj offer                              at an SSH login: an agent a push was sent for, still
+#                                                waiting and detached? attach with one Enter
 #          sj help
 #
 # States: working (mid-turn), waiting (at a permission prompt), idle (its turn is over), ended (closed
@@ -468,6 +470,59 @@ cmd_resume() {
   launch bash "$APP/bin/sj-claude-resume.sh" "${sid:-$want}" "${rest[@]+"${rest[@]}"}"
 }
 
+# ── sj offer: the login question ─────────────────────────────────────────────────────────────────────
+# bin/sj-shell.sh runs this once per interactive SSH login outside tmux. A phone push (sj-notify.sh)
+# names the session, but the phone cannot copy just the attach line: so the login itself asks. Offered:
+# a session pushed within SCRUBJAY_LOGIN_OFFER_WINDOW seconds (1800), whose agent is still alive and
+# waiting or idle (not working: then it does not need you), in a tmux session no client is attached
+# to. Newest push first. SCRUBJAY_LOGIN_OFFER=off turns it off. Silent when there is nothing.
+offer_rows() {  # TSV <push-ts> <sid> <state> <tmux session> <project>, newest first, one per sid
+  local f b sid ts lease state pid cwd line session attached panes window="${SCRUBJAY_LOGIN_OFFER_WINDOW:-1800}"
+  case "$window" in ''|*[!0-9]*) window=1800 ;; esac
+  panes="$(sj_tmux_panes)"
+  for f in "$RUN/notify/"*.push; do
+    [ -f "$f" ] || continue
+    b="$(basename "$f" .push)"; sid="${b%.*}"
+    is_id "$sid" || continue
+    ts="$(cat "$f" 2>/dev/null)"; case "$ts" in ''|*[!0-9]*) continue ;; esac
+    [ $((NOW - ts)) -le "$window" ] || continue
+    lease="$RUN/live/$sid.lease"; [ -f "$lease" ] || continue
+    IFS="$TAB" read -r state pid cwd < <(jq -r '[.state // "", .pid // "", .cwd // ""] | @tsv' "$lease" 2>/dev/null)
+    case "$state" in waiting|idle) ;; *) continue ;; esac
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then continue; fi
+    line="$(sj_tmux_pane_of "$pid" "$panes")" || continue
+    IFS="$TAB" read -r _ _ session attached <<<"$line"
+    [ "${attached:-0}" = 0 ] || continue
+    printf '%s\t%s\t%s\t%s\t%s\n' "$ts" "$sid" "$state" "$session" "$(basename "${cwd:-?}")"
+  done | sort -t "$TAB" -k1,1nr | awk -F '\t' '!seen[$2]++'
+}
+
+cmd_offer() {
+  local rows n i ans what pick
+  [ "${SCRUBJAY_LOGIN_OFFER:-on}" = on ] || return 0
+  [ -z "${TMUX:-}" ] || return 0
+  [ "${SJ_OFFER_ASSUME_TTY:-0}" = 1 ] || { [ -t 0 ] && [ -t 1 ]; } || return 0
+  rows="$(offer_rows)"; [ -n "$rows" ] || return 0
+  n="$(printf '%s\n' "$rows" | wc -l | tr -d ' ')"
+  i=0
+  while IFS="$TAB" read -r ts sid state session proj; do
+    i=$((i + 1))
+    case "$state" in waiting) what="is waiting for a permission" ;; *) what="finished its turn, your move" ;; esac
+    if [ "$n" = 1 ]; then printf 'scrubjay: %s · %s %s (push %s)\n' "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2
+    else printf '  %d) %s · %s %s (push %s)\n' "$i" "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2; fi
+  done <<<"$rows"
+  if [ "$n" = 1 ]; then printf 'attach? [Y/n] ' >&2; pick=1
+  else printf 'scrubjay: attach which? [1-%d, Enter = 1, n = none] ' "$n" >&2; pick=""; fi
+  ans=""; read -r ans || ans=n
+  case "$ans" in
+    ''|y|Y|yes) pick="${pick:-1}" ;;
+    *[!0-9]*) return 0 ;;
+    *) if [ "$n" -gt 1 ] && [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then pick="$ans"; else return 0; fi ;;
+  esac
+  session="$(printf '%s\n' "$rows" | sed -n "${pick}p" | cut -f4)"
+  [ -n "$session" ] && tmux_attach "$session"
+}
+
 usage() { awk 'NR > 4 && /^#/ {sub(/^# ?/, ""); print; next} NR > 4 {exit}' "${BASH_SOURCE[0]}"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -479,6 +534,7 @@ case "$cmd" in
   attach|a) cmd_attach "$@" ;;
   resume|r) cmd_resume "$@" ;;
   where)    cmd_where "$@" ;;
+  offer)    cmd_offer ;;
   job|jobs) exec bash "$APP/bin/sj-job.sh" "$@" ;;
   help|-h|--help) usage ;;
   '') if [ -t 0 ] && [ -t 1 ]; then cmd_pick; fi; usage; exit 2 ;;

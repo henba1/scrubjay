@@ -91,3 +91,16 @@ if [ "$sjsh_own_sj" = 1 ]; then
   function sj { bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" "$@"; }
 fi
 unset sjsh_own_sj
+
+# The login question (`sj offer`): once per interactive SSH login, outside tmux and outside an agent,
+# when a phone push went out in the last hour (a cheap look first; sj.sh applies the real window).
+if [ -z "${SJSH_OFFERED:-}" ] && [ -z "${TMUX:-}" ] && [ -z "${CLAUDECODE:-}" ] &&
+   [ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ]; then
+  case $- in
+    *i*)
+      export SJSH_OFFERED=1
+      if [ -n "$(find "${SCRUBJAY_RUN_DIR:-$HOME/.scrubjay/run}/notify" -name '*.push' -mmin -60 2>/dev/null | head -n 1)" ]; then
+        bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" offer
+      fi ;;
+  esac
+fi

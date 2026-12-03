@@ -182,6 +182,7 @@ editing needed:
 | `SCRUBJAY_PUSH=detached` | when to push: `detached` (the default once URL and topic are set) only for agents in a tmux session nobody is attached to, `always` wherever they run, `off` never |
 | `SCRUBJAY_PUSH_MIN_TURN=<secs>` | a turn ending is pushed only after this much work (default 300). A permission prompt is always pushed |
 | `SCRUBJAY_PUSH_SSH_URL=<url>` | what a tap on a push opens: this host in your phone's SSH app, e.g. `ssh://you@10.0.0.5:22` ([Tap to get back in](day-to-day.md#tap-to-get-back-in)) |
+| `SCRUBJAY_LOGIN_OFFER=off` | at an SSH login, don't ask to attach to an agent a push was just sent for (default on; `SCRUBJAY_LOGIN_OFFER_WINDOW`, seconds, default 1800, says how recent) ([Tap to get back in](day-to-day.md#tap-to-get-back-in)) |
 | `SCRUBJAY_QUIET_HOURS=22:00-07:00` | no bell and no push in this window, local time; it may wrap midnight ([Quiet hours](day-to-day.md#quiet-hours)) |
 | `SCRUBJAY_CLAUDE_RC=on` | a Claude session kept in tmux gets Remote Control: the Claude app can open and steer it, and a push links to it ([Remote Control for Claude](keep-alive.md#remote-control-for-claude)) |
 | `SCRUBJAY_TURN_PUBLISH=0` | publish only at session end, not after every turn (takes effect at the next `claude-sync.sh`) |
