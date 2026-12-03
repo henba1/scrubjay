@@ -287,6 +287,15 @@ doctor_harnesses() {
     off) note "notify: off — for a bell when an agent finishes a turn: set SCRUBJAY_NOTIFY=on in ~/.config/scrubjay/config" ;;
     *)   bad "SCRUBJAY_NOTIFY='$SCRUBJAY_NOTIFY' is not on or off" "set SCRUBJAY_NOTIFY=on or off in ~/.config/scrubjay/config" ;;
   esac
+  # Quiet hours: no bell and no push in the window (bin/sj-notify.sh).
+  if [ -n "${SCRUBJAY_QUIET_HOURS:-}" ]; then
+    local q="$SCRUBJAY_QUIET_HOURS"
+    if [[ "$q" == *-* ]] && sj_quiet_minutes "${q%%-*}" >/dev/null && sj_quiet_minutes "${q#*-}" >/dev/null; then
+      ok "quiet hours: no bell and no push from ${q%%-*} to ${q#*-}"
+    else
+      bad "quiet hours: SCRUBJAY_QUIET_HOURS='$q' is not a window like 22:00-07:00, so it is ignored" "set e.g. SCRUBJAY_QUIET_HOURS=22:00-07:00 in ~/.config/scrubjay/config"
+    fi
+  fi
   doctor_push
 }
 
@@ -329,6 +338,13 @@ doctor_push() {
   case "$last" in
     *" fail "*) note "push: the last push ($(echo "$last" | cut -d' ' -f3), $(sj_epoch_stamp "${last%% *}")) did not reach the server" ;;
   esac
+  # What a tap on the push opens (bin/sj-notify.sh): the Claude app for a Remote Control session, else
+  # the SSH app.
+  local tap=""
+  [ "${SCRUBJAY_CLAUDE_RC:-off}" = on ] && tap="kept Claude sessions in the Claude app (Remote Control)"
+  if [ -n "${SCRUBJAY_PUSH_SSH_URL:-}" ]; then tap="${tap:+$tap, }this host in your SSH app"; fi
+  if [ -n "$tap" ]; then note "push: a tap opens $tap"
+  else note "push: a tap opens only the ntfy app — for your SSH app: SCRUBJAY_PUSH_SSH_URL=ssh://user@host:22 in ~/.config/scrubjay/config"; fi
   return 0
 }
 

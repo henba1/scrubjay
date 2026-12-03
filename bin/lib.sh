@@ -493,6 +493,19 @@ sj_record_memory_sync() {  # sj_record_memory_sync <ok|fail|skip> <pull|push> <r
 # inherit the variable, so a step finished in a backgrounded child lands as it finishes; lines
 # are short single writes in append mode, so concurrent children do not interleave.
 # SCRUBJAY_PROGRESS unset → every call here is a no-op.
+# sj_quiet_minutes <H[:MM]> — minutes after midnight, or fail on anything else (SCRUBJAY_QUIET_HOURS)
+sj_quiet_minutes() {
+  local h m
+  case "$1" in
+    [0-9]|[0-9][0-9]) h="$1"; m=0 ;;
+    [0-9]:[0-5][0-9]|[0-9][0-9]:[0-5][0-9]) h="${1%%:*}"; m="${1#*:}" ;;
+    *) return 1 ;;
+  esac
+  h=$((10#$h)); m=$((10#$m))
+  [ "$h" -le 24 ] || return 1
+  printf '%s' $(( (h * 60 + m) % 1440 ))
+}
+
 sj_progress_dir() { printf '%s' "${SCRUBJAY_RUN_DIR:-$HOME/.scrubjay/run}"; }
 sj_progress_begin() {  # sj_progress_begin <op> [label]   (exports SCRUBJAY_PROGRESS)
   local d; d="$(sj_progress_dir)"

@@ -58,4 +58,22 @@ assert_contains "on: says so" "$(SCRUBJAY_NOTIFY=on d)" "notify: a bell when an 
 assert_contains "off: suggests it" "$(SCRUBJAY_NOTIFY=off d)" "set SCRUBJAY_NOTIFY=on"
 assert_contains "a bad value is a failure" "$(SCRUBJAY_NOTIFY=yes d)" "is not on or off"
 
+section "quiet hours: no bell in the window"
+: > "$SJ_NOTIFY_DEV"
+SCRUBJAY_QUIET_HOURS=22:00-07:00 SJ_NOTIFY_NOW=23:30 bash "$APP/bin/sj-notify.sh" $$
+assert_eq "23:30 in 22:00-07:00: silent" "" "$(cat "$SJ_NOTIFY_DEV")"
+SCRUBJAY_QUIET_HOURS=22:00-07:00 SJ_NOTIFY_NOW=07:00 bash "$APP/bin/sj-notify.sh" $$
+assert_eq "07:00: the window is over" "$(printf '\a')" "$(cat "$SJ_NOTIFY_DEV")"
+: > "$SJ_NOTIFY_DEV"
+SCRUBJAY_QUIET_HOURS=garbage SJ_NOTIFY_NOW=23:30 bash "$APP/bin/sj-notify.sh" $$
+assert_eq "a malformed window is ignored" "$(printf '\a')" "$(cat "$SJ_NOTIFY_DEV")"
+assert_contains "sj-doctor: the window" "$(SCRUBJAY_NOTIFY=on SCRUBJAY_QUIET_HOURS=22:00-07:00 d)" "quiet hours: no bell and no push from 22:00 to 07:00"
+assert_contains "sj-doctor: a malformed one" "$(SCRUBJAY_NOTIFY=on SCRUBJAY_QUIET_HOURS=late d)" "is not a window like 22:00-07:00"
+for c in "22:00 1320" "7 420" "07:05 425" "24:00 0" "25:00 x" "7:60 x" "ab x"; do
+  # shellcheck disable=SC2086  # two words, split on purpose
+  set -- $c
+  got="$(bash -c '. "$1/bin/lib.sh"; sj_quiet_minutes "$2" || echo x' _ "$APP" "$1")"
+  assert_eq "minutes of $1" "$2" "$got"
+done
+
 finish

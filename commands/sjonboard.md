@@ -33,6 +33,11 @@ Do this:
      (`grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`) and subscribe in the ntfy app, and relay
      the phone steps onboard prints. Already onboarded and only adding the push? Run
      `bash ~/.claude/hooks/../bin/sj-notify.sh setup <url>` instead of onboard.
+     With the push on, also ask for the SSH link a tap opens (`SCRUBJAY_PUSH_SSH_URL`) and for quiet
+     hours (`SCRUBJAY_QUIET_HOURS=22:00-07:00`).
+   - Claude sessions kept in tmux: ask whether they get Remote Control (`SCRUBJAY_CLAUDE_RC=on|off`).
+     Say what it costs: whoever is in their claude.ai account can steer those agents; Trusted Devices
+     in claude.ai limits that to enrolled phones and browsers.
 3. Confirm the plan, then run it non-interactively, e.g.:
    `SCRUBJAY_HOST=<h> SCRUBJAY_BACKEND=<b> SCRUBJAY_NTFY_URL=<…> RECV_USER=<u> RECV_HOST=<…> RECV_PORT=<…> RECV_PATH=<…> LOCAL_CHATS=<…> bash ~/.claude/hooks/../bin/onboard.sh </dev/null`
 4. Report what changed and surface any final **manual** step it prints (the `authorized_keys` lines
