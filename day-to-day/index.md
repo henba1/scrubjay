@@ -107,6 +107,21 @@ A push goes out when:
 
 By default (`SCRUBJAY_PUSH=detached`) it pushes only for an agent inside a tmux session that no client is attached to. If you're attached, the bell is enough. Set `SCRUBJAY_PUSH=always` to push wherever the agent runs, or `off` to stop pushing. Each push names the host, the project folder, the short session id and the command to get back to it (`tmux attach -t <session>`). A session gets one push per change, and a second push of the same kind within 10 minutes is dropped. The push is sent in the background with a short timeout, so a slow or missing server never holds up the agent.
 
+#### Tap to get back in
+
+A tap on a push opens the session it's about:
+
+- **A Claude session with Remote Control** opens in the Claude app (or claude.ai/code), where you can read it, answer its permission prompt and type your next instruction. Turn it on for every Claude session kept in tmux with `SCRUBJAY_CLAUDE_RC=on` ([Keeping agents alive](https://henba1.github.io/scrubjay/keep-alive/#remote-control-for-claude)).
+- **Anything else** opens your phone's SSH app at this host, if you set the link for it: `SCRUBJAY_PUSH_SSH_URL=ssh://you@10.0.0.5:22`. Run the push's `attach:` line there. A Claude push carries the SSH link as a **Terminal** button, too.
+
+Each host sets its own link, since a push should open the host it came from. Whether your SSH app opens `ssh://` links is the app's business: check with `sj-notify.sh test-push`, which taps through to the link.
+
+The Claude link comes from a field Claude Code keeps in its live-session registry (`bridgeSessionId`) but doesn't document. If a release renames it, the tap falls back to the SSH link until scrubjay catches up.
+
+#### Quiet hours
+
+`SCRUBJAY_QUIET_HOURS=22:00-07:00` (local time) keeps the bell and the push silent in that window. A window may wrap midnight, and `22-7` works too. What happens in it is dropped, not held for the morning. `test` and `test-push` ring regardless. Claude's own Remote Control pushes are Claude's: the Claude app's notification settings, or your phone's Focus, cover those.
+
 **The topic is a password.** Anyone who knows it can read your pushes and send you their own. Pick a long random one, keep it in your config only, and use an access token if your server supports them. scrubjay sends the topic in the request body, never on a command line, and never prints it: `sj-doctor` shows only its length.
 
 **Your phone has to reach the server.** If the server is only reachable over a VPN (WireGuard, say), the VPN on the phone has to be always on, or pushes wait until it next connects.

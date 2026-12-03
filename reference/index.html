@@ -1376,6 +1376,18 @@ editing needed:</p>
 <td>a turn ending is pushed only after this much work (default 300). A permission prompt is always pushed</td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_PUSH_SSH_URL=&lt;url&gt;</code></td>
+<td>what a tap on a push opens: this host in your phone's SSH app, e.g. <code>ssh://you@10.0.0.5:22</code> (<a href="../day-to-day/#tap-to-get-back-in">Tap to get back in</a>)</td>
+</tr>
+<tr>
+<td><code>SCRUBJAY_QUIET_HOURS=22:00-07:00</code></td>
+<td>no bell and no push in this window, local time; it may wrap midnight (<a href="../day-to-day/#quiet-hours">Quiet hours</a>)</td>
+</tr>
+<tr>
+<td><code>SCRUBJAY_CLAUDE_RC=on</code></td>
+<td>a Claude session kept in tmux gets Remote Control: the Claude app can open and steer it, and a push links to it (<a href="../keep-alive/#remote-control-for-claude">Remote Control for Claude</a>)</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_TURN_PUBLISH=0</code></td>
 <td>publish only at session end, not after every turn (takes effect at the next <code>claude-sync.sh</code>)</td>
 </tr>

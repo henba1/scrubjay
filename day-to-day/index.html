@@ -508,6 +508,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Push to your phone">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tap-to-get-back-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tap to get back in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quiet-hours" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quiet hours
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
       </ul>
@@ -1056,6 +1084,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Push to your phone">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tap-to-get-back-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tap to get back in
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quiet-hours" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quiet hours
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
       </ul>
@@ -1250,6 +1306,27 @@ wherever the agent runs, or <code>off</code> to stop pushing. Each push names th
 the short session id and the command to get back to it (<code>tmux attach -t &lt;session&gt;</code>). A session gets
 one push per change, and a second push of the same kind within 10 minutes is dropped. The push is
 sent in the background with a short timeout, so a slow or missing server never holds up the agent.</p>
+<h4 id="tap-to-get-back-in">Tap to get back in<a class="headerlink" href="#tap-to-get-back-in" title="Permanent link">&para;</a></h4>
+<p>A tap on a push opens the session it's about:</p>
+<ul>
+<li><strong>A Claude session with Remote Control</strong> opens in the Claude app (or claude.ai/code), where you can
+  read it, answer its permission prompt and type your next instruction. Turn it on for every Claude
+  session kept in tmux with <code>SCRUBJAY_CLAUDE_RC=on</code> (<a href="../keep-alive/#remote-control-for-claude">Keeping agents alive</a>).</li>
+<li><strong>Anything else</strong> opens your phone's SSH app at this host, if you set the link for it:
+  <code>SCRUBJAY_PUSH_SSH_URL=ssh://you@10.0.0.5:22</code>. Run the push's <code>attach:</code> line there. A Claude push
+  carries the SSH link as a <strong>Terminal</strong> button, too.</li>
+</ul>
+<p>Each host sets its own link, since a push should open the host it came from. Whether your SSH app
+opens <code>ssh://</code> links is the app's business: check with <code>sj-notify.sh test-push</code>, which taps through
+to the link.</p>
+<p>The Claude link comes from a field Claude Code keeps in its live-session registry
+(<code>bridgeSessionId</code>) but doesn't document. If a release renames it, the tap falls back to the SSH
+link until scrubjay catches up.</p>
+<h4 id="quiet-hours">Quiet hours<a class="headerlink" href="#quiet-hours" title="Permanent link">&para;</a></h4>
+<p><code>SCRUBJAY_QUIET_HOURS=22:00-07:00</code> (local time) keeps the bell and the push silent in that window.
+A window may wrap midnight, and <code>22-7</code> works too. What happens in it is dropped, not held for the
+morning. <code>test</code> and <code>test-push</code> ring regardless. Claude's own Remote Control pushes are Claude's:
+the Claude app's notification settings, or your phone's Focus, cover those.</p>
 <p><strong>The topic is a password.</strong> Anyone who knows it can read your pushes and send you their own. Pick a
 long random one, keep it in your config only, and use an access token if your server supports
 them. scrubjay sends the topic in the request body, never on a command line, and never prints it:
