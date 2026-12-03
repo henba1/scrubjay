@@ -263,6 +263,12 @@ printf 'n\n' | offer >/dev/null
 assert_eq "n: nothing" "" "$(calls tmux)"
 offer </dev/null >/dev/null
 assert_eq "no answer (a closed stdin): nothing" "" "$(calls tmux)"
+out="$(printf '{\n\n' | offer)"
+assert_contains "not an answer (a terminal's reply to a query): asked again" "$out" "attach? [Y/n] attach? [Y/n]"
+assert_contains "and Enter then attaches" "$(calls tmux)" "attach-session -t =sj-claude-w"
+rm -f "$SANDBOX/tmux.calls"
+printf '{\nx\n?\n\n' | offer >/dev/null
+assert_eq "three non-answers: it gives up" "" "$(calls tmux)"
 assert_eq "not a terminal: silent" "" "$(bash "$SJ" offer </dev/null 2>&1)"
 assert_eq "SCRUBJAY_LOGIN_OFFER=off: silent" "" "$(printf '\n' | SCRUBJAY_LOGIN_OFFER=off offer)"
 assert_eq "inside tmux: silent" "" "$(printf '\n' | TMUX=x offer)"
