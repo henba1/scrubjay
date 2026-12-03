@@ -41,6 +41,8 @@
 # to it (bin/sj-notify.sh). It also gets CLAUDE_CLIENT_PRESENCE_FILE, a file that exists while a tmux
 # client is attached (global tmux hooks in slot 77 call `sj-keep.sh presence <session>`), so Claude's
 # own pushes, if turned on, come only when nobody is at the terminal — the rule the ntfy push follows.
+# The flag goes after `claude` itself; a wrapper launched `--as claude` (`bash sj-claude-resume.sh`,
+# `bash sj.sh resume`) gets it last, which the wrapper hands on to claude.
 set -uo pipefail
 
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -230,7 +232,11 @@ launch_cmd() {
   local n="$1" d; shift
   CMD=("$@")
   claude_rc "$@" || return 0
-  CMD=("$1" --remote-control "$(sj_host) · $n" "${@:2}")
+  if [ "$(basename "$1")" = claude ]; then
+    CMD=("$1" --remote-control "$(sj_host) · $n" "${@:2}")
+  else
+    CMD=("$@" --remote-control "$(sj_host) · $n")
+  fi
   d="$(sj_progress_dir)/presence"; mkdir -p "$d" 2>/dev/null || return 0
   : > "$d/$n.rc"
   printf 'export CLAUDE_CLIENT_PRESENCE_FILE=%q\n' "$d/$n" >> "$envf"
