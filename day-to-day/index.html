@@ -1220,13 +1220,24 @@ new name.</p>
 a while (about 60 s after a turn), and with both on you'd get a second bell later.</p>
 <h3 id="push-to-your-phone">Push to your phone<a class="headerlink" href="#push-to-your-phone" title="Permanent link">&para;</a></h3>
 <p>A bell reaches nobody when you've walked away from an agent running detached in tmux. With an
-<a href="https://ntfy.sh">ntfy</a> server of your own, scrubjay also pushes to your phone. Put this in
-<code>~/.config/scrubjay/config</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_URL</span><span class="p">:=http://192.168.1.10:</span><span class="nv">8080</span><span class="si">}</span><span class="s2">"</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_TOPIC</span><span class="p">:=&lt;a-long-random-topic&gt;</span><span class="si">}</span><span class="s2">"</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_TOKEN</span><span class="p">:=&lt;an access token, if your server wants one&gt;</span><span class="si">}</span><span class="s2">"</span><span class="w">   </span><span class="c1"># optional</span>
+<a href="https://ntfy.sh">ntfy</a> server of your own, scrubjay also pushes to your phone. Onboarding asks for
+it; to turn it on later, give it the server's URL:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-notify.sh<span class="w"> </span>setup<span class="w"> </span>http://192.168.1.10:8080
 </code></pre></div>
-<p>Then subscribe to the same topic in the ntfy app on your phone. A push goes out when:</p>
+<p>That writes the URL and a random topic into <code>~/.config/scrubjay/config</code>, checks that the server
+answers, and prints the phone's steps. It never prints the topic: read it in a terminal of your own
+with <code>grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config</code>. Running it again keeps the topic, so it
+also changes the URL. To choose the topic yourself, set <code>SCRUBJAY_NTFY_TOPIC</code> when you run it. The
+lines it writes, if you'd rather edit them by hand:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_URL</span><span class="p">:=http://192.168.1.10:</span><span class="nv">8080</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_TOPIC</span><span class="p">:=&lt;a-long-random-topic&gt;</span><span class="si">}</span><span class="s2">"</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>:<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">SCRUBJAY_NTFY_TOKEN</span><span class="p">:=&lt;an access token, if your server wants one&gt;</span><span class="si">}</span><span class="s2">"</span><span class="w">   </span><span class="c1"># optional, by hand only</span>
+</code></pre></div>
+<p>Then subscribe to the same topic in the ntfy app on your phone: <strong>+</strong>, the topic, <strong>Use another
+server</strong>, the URL. <strong>On an iPhone</strong>, a server of your own needs <code>upstream-base-url: "https://ntfy.sh"</code>
+in its <code>server.yml</code>: iOS wakes the app only through Apple's push service, which ntfy.sh relays to
+(it carries a message ID, not the message). Without it, a push shows up only once you open the app.</p>
+<p>A push goes out when:</p>
 <ul>
 <li><strong>An agent stops at a permission prompt</strong> (priority high).</li>
 <li><strong>A turn ends after at least <code>SCRUBJAY_PUSH_MIN_TURN</code> seconds of work</strong> (default 300). The push
@@ -1246,8 +1257,8 @@ them. scrubjay sends the topic in the request body, never on a command line, and
 <p><strong>Your phone has to reach the server.</strong> If the server is only reachable over a VPN (WireGuard, say),
 the VPN on the phone has to be always on, or pushes wait until it next connects.</p>
 <p>Check it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-notify.sh<span class="w"> </span>test-push<span class="w">   </span><span class="c1"># sends one now</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-doctor.sh<span class="w"> </span>--push<span class="w"> </span>harnesses
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-notify.sh<span class="w"> </span>test-push<span class="w">   </span><span class="c1"># sends one now</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-doctor.sh<span class="w"> </span>--push<span class="w"> </span>harnesses
 </code></pre></div>
 <p>Without <code>--push</code>, <code>sj-doctor</code> only asks the server whether it's up, and doesn't send anything.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
