@@ -1316,6 +1316,16 @@ sent in the background with a short timeout, so a slow or missing server never h
   <code>SCRUBJAY_PUSH_SSH_URL=ssh://you@10.0.0.5:22</code>. Run the push's <code>attach:</code> line there. A Claude push
   carries the SSH link as a <strong>Terminal</strong> button, too.</li>
 </ul>
+<p>Once you're logged in, you don't have to type or copy the <code>attach:</code> line: at an SSH login, scrubjay
+asks right away when a push went out in the last 30 minutes for an agent that is still waiting and
+nobody is attached to:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>scrubjay: rc-test · f30ad503 is waiting for a permission (push 13:52)
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>attach? [Y/n]
+</code></pre></div>
+<p>Enter takes you in. Several waiting agents get a numbered list, newest push first. It asks once per
+login, only in an interactive shell outside tmux, so scripts, <code>scp</code> and the like never see it.
+<code>SCRUBJAY_LOGIN_OFFER=off</code> turns it off; <code>SCRUBJAY_LOGIN_OFFER_WINDOW</code> (seconds, default 1800) sets
+how recent the push must be. <code>sj offer</code> asks the same question any time.</p>
 <p>Each host sets its own link, since a push should open the host it came from. Whether your SSH app
 opens <code>ssh://</code> links is the app's business: check with <code>sj-notify.sh test-push</code>, which taps through
 to the link.</p>
@@ -1334,8 +1344,8 @@ them. scrubjay sends the topic in the request body, never on a command line, and
 <p><strong>Your phone has to reach the server.</strong> If the server is only reachable over a VPN (WireGuard, say),
 the VPN on the phone has to be always on, or pushes wait until it next connects.</p>
 <p>Check it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-notify.sh<span class="w"> </span>test-push<span class="w">   </span><span class="c1"># sends one now</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-doctor.sh<span class="w"> </span>--push<span class="w"> </span>harnesses
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-notify.sh<span class="w"> </span>test-push<span class="w">   </span><span class="c1"># sends one now</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>bash<span class="w"> </span>~/.claude/hooks/../bin/sj-doctor.sh<span class="w"> </span>--push<span class="w"> </span>harnesses
 </code></pre></div>
 <p>Without <code>--push</code>, <code>sj-doctor</code> only asks the server whether it's up, and doesn't send anything.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
