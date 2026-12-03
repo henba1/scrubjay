@@ -99,8 +99,25 @@ if [ -z "${SJSH_OFFERED:-}" ] && [ -z "${TMUX:-}" ] && [ -z "${CLAUDECODE:-}" ] 
   case $- in
     *i*)
       export SJSH_OFFERED=1
-      if [ -n "$(find "${SCRUBJAY_RUN_DIR:-$HOME/.scrubjay/run}/notify" -name '*.push' -mmin -60 2>/dev/null | head -n 1)" ]; then
-        bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" offer
+      _sj_offer() {
+        if [ -n "$(find "${SCRUBJAY_RUN_DIR:-$HOME/.scrubjay/run}/notify" -name '*.push' -mmin -60 2>/dev/null | head -n 1)" ]; then
+          bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" offer
+        fi
+      }
+      if [ -n "${ZSH_VERSION:-}" ]; then
+        # zsh asks at the first prompt, not while the rc runs, and talks to the terminal itself: an instant
+        # prompt (Powerlevel10k) takes stdin and stdout away from startup code, so a question
+        # asked there is never seen.
+        _sj_offer_once() {
+          add-zsh-hook -d precmd _sj_offer_once
+          # $TTY, the terminal's real name: tmux won't attach a client on /dev/tty.
+          # shellcheck disable=SC2094  # one terminal, read and written on purpose
+          if [ -n "${TTY:-}" ] && [ -r "$TTY" ] && [ -w "$TTY" ]; then _sj_offer <"$TTY" >"$TTY" 2>&1; fi
+          unfunction _sj_offer _sj_offer_once
+        }
+        autoload -Uz add-zsh-hook && add-zsh-hook precmd _sj_offer_once
+      else
+        _sj_offer; unset -f _sj_offer
       fi ;;
   esac
 fi
