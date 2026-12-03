@@ -119,16 +119,31 @@ a while (about 60 s after a turn), and with both on you'd get a second bell late
 ### Push to your phone
 
 A bell reaches nobody when you've walked away from an agent running detached in tmux. With an
-[ntfy](https://ntfy.sh) server of your own, scrubjay also pushes to your phone. Put this in
-`~/.config/scrubjay/config`:
+[ntfy](https://ntfy.sh) server of your own, scrubjay also pushes to your phone. Onboarding asks for
+it; to turn it on later, give it the server's URL:
+
+```sh
+bash ~/.claude/hooks/../bin/sj-notify.sh setup http://192.168.1.10:8080
+```
+
+That writes the URL and a random topic into `~/.config/scrubjay/config`, checks that the server
+answers, and prints the phone's steps. It never prints the topic: read it in a terminal of your own
+with `grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`. Running it again keeps the topic, so it
+also changes the URL. To choose the topic yourself, set `SCRUBJAY_NTFY_TOPIC` when you run it. The
+lines it writes, if you'd rather edit them by hand:
 
 ```sh
 : "${SCRUBJAY_NTFY_URL:=http://192.168.1.10:8080}"
 : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"
-: "${SCRUBJAY_NTFY_TOKEN:=<an access token, if your server wants one>}"   # optional
+: "${SCRUBJAY_NTFY_TOKEN:=<an access token, if your server wants one>}"   # optional, by hand only
 ```
 
-Then subscribe to the same topic in the ntfy app on your phone. A push goes out when:
+Then subscribe to the same topic in the ntfy app on your phone: **+**, the topic, **Use another
+server**, the URL. **On an iPhone**, a server of your own needs `upstream-base-url: "https://ntfy.sh"`
+in its `server.yml`: iOS wakes the app only through Apple's push service, which ntfy.sh relays to
+(it carries a message ID, not the message). Without it, a push shows up only once you open the app.
+
+A push goes out when:
 
 - **An agent stops at a permission prompt** (priority high).
 - **A turn ends after at least `SCRUBJAY_PUSH_MIN_TURN` seconds of work** (default 300). The push

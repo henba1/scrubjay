@@ -297,7 +297,7 @@ doctor_push() {
   if [ -z "$url" ] && [ -z "$topic" ]; then
     case "${SCRUBJAY_PUSH:-}" in
       detached|always) bad "push: SCRUBJAY_PUSH=$SCRUBJAY_PUSH but no server" "set SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC in ~/.config/scrubjay/config" ;;
-      *) note "push: off — for a phone push when an agent waits and nobody is attached: set SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC (docs: day-to-day, Push to your phone)" ;;
+      *) note "push: off — for a phone push when an agent waits and nobody is attached: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh setup <ntfy-url> (docs: day-to-day, Push to your phone)" ;;
     esac
     return 0
   fi
