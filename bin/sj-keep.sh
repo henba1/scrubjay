@@ -59,9 +59,23 @@ if [ "${1:-}" = --inner ]; then
     . "$envf" 2>/dev/null
     rm -f "$envf"
     export TMUX="$_t" TMUX_PANE="$_tp"; unset _t _tp _v
+    # Launched from inside an agent (the sj picker, an agent running `sj resume`), the caller's
+    # environment carries that agent's own session: its id, pid, messaging socket. Claude then starts
+    # as its child and never enters the live-session registry — no sj ls, no reaping, no Remote
+    # Control link. A kept session is a new agent of its own.
+    for _v in $(compgen -e); do
+      case "$_v" in
+        CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_SESSION_*|CLAUDE_CODE_CHILD_*|CLAUDE_CODE_MESSAGING_*|\
+        CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_EXECPATH) unset "$_v" ;;
+      esac
+    done; unset _v
+  fi
+  # The presence files go with the session, also when tmux kills it (kill-session: SIGHUP).
+  if [ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ]; then
+    trap 'rm -f "$CLAUDE_CLIENT_PRESENCE_FILE" "$CLAUDE_CLIENT_PRESENCE_FILE.rc"' EXIT
+    trap 'exit 129' HUP; trap 'exit 143' TERM
   fi
   "$@"; rc=$?
-  if [ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ]; then rm -f "$CLAUDE_CLIENT_PRESENCE_FILE" "$CLAUDE_CLIENT_PRESENCE_FILE.rc"; fi
   # An agent that fails at startup would otherwise take its error message with the closing session.
   if [ "$rc" -ne 0 ]; then
     printf '\n[scrubjay] %s exited with status %d. Press Enter to close this session.\n' "$1" "$rc"

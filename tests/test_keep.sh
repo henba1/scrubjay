@@ -234,6 +234,21 @@ assert_contains "with the command that installs it" "$out" "fix: "
 assert_eq "and a non-zero exit" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
 assert_contains "a bad value is a failure" "$(SCRUBJAY_KEEP=yes d)" "is not off, ssh or always"
 # the hint names whichever package manager is here; with none it still says what to install
+section "a kept session is an agent of its own, not the caller's child"
+cat > "$SANDBOX/stubbin/envagent" <<'EOF'
+#!/usr/bin/env bash
+env | cut -d= -f1 | grep -E '^(CLAUDE|ANTHROPIC|KEEPME)' | sort | tr '\n' ' ' > "$SANDBOX/env.seen"
+EOF
+chmod +x "$SANDBOX/stubbin/envagent"; : > "$SANDBOX/tmux.sessions"
+ex CLAUDECODE=1 CLAUDE_PID=42 CLAUDE_EFFORT=high CLAUDE_CODE_SESSION_ID=x CLAUDE_CODE_CHILD_SESSION=1 \
+   CLAUDE_CODE_MESSAGING_SOCKET=/s CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_EXECPATH=/c \
+   CLAUDE_CONFIG_DIR=/cfg ANTHROPIC_MODEL=m KEEPME=1 bash "$KEEP" -- envagent >/dev/null 2>&1
+seen=" $(cat "$SANDBOX/env.seen")"
+for v in CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH; do
+  case "$seen" in *" $v "*) _no "dropped: $v" "still set" ;; *) _ok "dropped: $v" ;; esac
+done
+for v in CLAUDE_CONFIG_DIR ANTHROPIC_MODEL KEEPME; do assert_contains "kept: $v" "$seen" " $v "; done
+
 section "Remote Control for a kept Claude session (SCRUBJAY_CLAUDE_RC=on)"
 cat > "$SANDBOX/stubbin/rcagent" <<'EOF'
 #!/usr/bin/env bash
