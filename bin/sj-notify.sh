@@ -126,8 +126,8 @@ push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
   [ "$mode" = always ] || { [ -n "$session" ] && [ "$attached" = 0 ]; } || return 0
   min="${SCRUBJAY_PUSH_MIN_TURN:-300}"; case "$min" in ''|*[!0-9]*) min=300 ;; esac
   case "$state" in
-    waiting) kind=waiting; prio=4; tag=lock ;;
-    idle)    [ "$turn" -ge "$min" ] || return 0; kind=finished; prio=3; tag=hourglass_flowing_sand ;;
+    waiting) kind=waiting; prio=4; tag=parrot ;;
+    idle)    [ "$turn" -ge "$min" ] || return 0; kind=finished; prio=3; tag=hatched_chick ;;
     *) return 0 ;;
   esac
   # Once per session and kind within DEDUPE seconds. Claimed before the post, so a second hook racing
@@ -181,7 +181,7 @@ case "${1:-}" in
     if [ "$1" = health ]; then
       case "$(http get v1/health)" in *'"healthy":true'*) exit 0 ;; *) exit 1 ;; esac
     fi
-    if send "scrubjay test from $(sj_host)" "A test push from sj-notify.sh test-push. Agents waiting for you will look like this." 3 bell
+    if send "scrubjay test from $(sj_host)" "A test push from sj-notify.sh test-push. Agents waiting for you will look like this." 3 bird
     then echo "sj-notify: test push sent to ${SCRUBJAY_NTFY_URL%/} (topic hidden)"
     else echo "sj-notify: the push server at ${SCRUBJAY_NTFY_URL%/} did not take the test push" >&2; exit 1; fi ;;
   ''|*[!0-9]*) ;;
