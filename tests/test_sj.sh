@@ -288,6 +288,15 @@ kill "$pb" 2>/dev/null; sleep 0.2
 case "$(printf 'n\n' | offer)" in *"${B:0:8}"*) _no "its agent gone: not offered" "it was" ;; *) _ok "its agent gone: not offered" ;; esac
 assert_eq "sourced by a non-interactive shell over SSH: no question" "" \
   "$(SSH_CONNECTION='1 2 3 4' bash -c '. "$1/bin/sj-shell.sh"' _ "$APP" 2>&1 </dev/null)"
+if command -v zsh >/dev/null 2>&1; then
+  # zsh asks at the first prompt, not while the rc runs (an instant prompt hides startup I/O).
+  # shellcheck disable=SC2016  # expands in the inner shell
+  out="$(env -u TMUX -u CLAUDECODE -u SJSH_OFFERED SSH_CONNECTION='1 2 3 4' \
+    zsh -fic '. "$1/bin/sj-shell.sh"; print -r -- "hooks=${precmd_functions[*]}"' _ "$APP" 2>&1 </dev/null)"
+  assert_contains "zsh: the question waits for the first prompt" "$out" "hooks=_sj_offer_once"
+else
+  skip "zsh: the question waits for the first prompt" "zsh not installed"
+fi
 rm -rf "$SCRUBJAY_RUN_DIR/notify"
 
 finish
