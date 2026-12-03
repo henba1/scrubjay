@@ -35,6 +35,12 @@
 # attaches; n (or no answer, e.g. a closed stdin) starts the new session as before. --no-offer skips
 # the question: bin/sj.sh passes it, because `sj resume` has already looked for that session by its
 # id, which is a better guess than "something detached in this folder".
+#
+# SCRUBJAY_CLAUDE_RC=on: a kept Claude session also gets Remote Control (`--remote-control "<host> ·
+# <session>"`), so the Claude app can open it and answer its prompts, and a phone push links straight
+# to it (bin/sj-notify.sh). It also gets CLAUDE_CLIENT_PRESENCE_FILE, a file that exists while a tmux
+# client is attached (global tmux hooks in slot 77 call `sj-keep.sh presence <session>`), so Claude's
+# own pushes, if turned on, come only when nobody is at the terminal — the rule the ntfy push follows.
 set -uo pipefail
 
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -55,6 +61,7 @@ if [ "${1:-}" = --inner ]; then
     export TMUX="$_t" TMUX_PANE="$_tp"; unset _t _tp _v
   fi
   "$@"; rc=$?
+  if [ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ]; then rm -f "$CLAUDE_CLIENT_PRESENCE_FILE" "$CLAUDE_CLIENT_PRESENCE_FILE.rc"; fi
   # An agent that fails at startup would otherwise take its error message with the closing session.
   if [ "$rc" -ne 0 ]; then
     printf '\n[scrubjay] %s exited with status %d. Press Enter to close this session.\n' "$1" "$rc"
@@ -66,6 +73,18 @@ fi
 APP="$(cd -P "$(dirname "$SELF")/.." && pwd)"
 . "$APP/bin/lib.sh"
 TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"   # tests point this at a stub
+
+# ── sj-keep.sh presence <session> — the tmux hooks: the file exists while a client is attached ──────
+# Only for a session started with Remote Control (its .rc marker), so other sessions leave nothing.
+if [ "${1:-}" = presence ]; then
+  n="${2:-}"; d="$(sj_progress_dir)/presence"
+  case "$n" in sj-*) ;; *) exit 0 ;; esac
+  case "$n" in */*|*..*) exit 0 ;; esac
+  [ -f "$d/$n.rc" ] || exit 0
+  if [ "$("$TMUX_BIN" display-message -p -t "=$n" '#{session_attached}' 2>/dev/null || echo 0)" -gt 0 ] 2>/dev/null
+  then touch "$d/$n"; else rm -f "$d/$n"; fi
+  exit 0
+fi
 
 # ── sj-keep.sh ls ─────────────────────────────────────────────────────────────────────────────────
 if [ "${1:-}" = ls ]; then
@@ -181,12 +200,39 @@ detached_here() {
     sort -t "$(printf '\t')" -k1,1nr | cut -f2
 }
 
+# claude_rc <cmd> <args…> — 0 when this kept launch gets Remote Control (see the header)
+claude_rc() {
+  local a
+  [ "${SCRUBJAY_CLAUDE_RC:-off}" = on ] || return 1
+  [ "${as:-$(basename "$1")}" = claude ] || return 1
+  interactive claude "${@:2}" || return 1
+  for a in "${@:2}"; do case "$a" in --remote-control|--remote-control=*|--rc|--rc=*) return 1 ;; esac; done
+  return 0
+}
+
+# launch_cmd <session> <cmd> <args…> — sets CMD: the command as it runs in the session; with Remote
+# Control, writes the presence export into $envf and points the tmux hooks at `presence`.
+launch_cmd() {
+  local n="$1" d; shift
+  CMD=("$@")
+  claude_rc "$@" || return 0
+  CMD=("$1" --remote-control "$(sj_host) · $n" "${@:2}")
+  d="$(sj_progress_dir)/presence"; mkdir -p "$d" 2>/dev/null || return 0
+  : > "$d/$n.rc"
+  printf 'export CLAUDE_CLIENT_PRESENCE_FILE=%q\n' "$d/$n" >> "$envf"
+  "$TMUX_BIN" set-hook -g 'client-attached[77]' "run-shell -b \"bash '$SELF' presence '#{session_name}'\"" 2>/dev/null
+  "$TMUX_BIN" set-hook -g 'client-detached[77]' "run-shell -b \"bash '$SELF' presence '#{session_name}'\"" 2>/dev/null
+  return 0
+}
+
+sj_load_config
 if [ "$detach" = 1 ]; then
   sj_has "$TMUX_BIN" || { echo "sj-keep: tmux is not installed" >&2; exit 1; }
   name="$(session_name "$@")"
   envf="$( (umask 077; mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sj-keep.XXXXXX") )" || exit 1
   export -p > "$envf"
-  if ! "$TMUX_BIN" new-session -d -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "$@"; then
+  launch_cmd "$name" "$@"
+  if ! "$TMUX_BIN" new-session -d -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "${CMD[@]}"; then
     rm -f "$envf"; echo "sj-keep: tmux could not start a session" >&2; exit 1
   fi
   printf '%s\n' "$name"
@@ -229,7 +275,10 @@ name="$(session_name "$@")"
 # and the environment carries tokens. 0600 in the runtime dir; --inner deletes it on read.
 envf="$(umask 077; mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sj-keep.XXXXXX")" || exec "$@"
 export -p > "$envf"
-"$TMUX_BIN" new-session -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "$@"
+launch_cmd "$name" "$@"
+# Attaching now: present from the start (client-attached does not fire for a new session).
+[ -f "$(sj_progress_dir)/presence/$name.rc" ] && touch "$(sj_progress_dir)/presence/$name"
+"$TMUX_BIN" new-session -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "${CMD[@]}"
 # --inner deletes the file the moment it starts, so a file still here means the agent never ran:
 # tmux itself failed (a dead server, an unusable socket). Never block a launch: run it here.
 if [ -f "$envf" ]; then

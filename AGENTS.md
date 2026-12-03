@@ -160,7 +160,12 @@ Steps:
    read it in a terminal of their own (`grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`) and
    subscribe to it in the ntfy app, and relay the phone steps onboard prints (on an iPhone the server
    needs `upstream-base-url`). On a machine that is already onboarded, `bin/sj-notify.sh setup <url>`
-   does the same on its own; and whether to enable
+   does the same on its own. With the push on, ask for the link a tap opens on this host in their
+   phone's SSH app (`SCRUBJAY_PUSH_SSH_URL`, e.g. `ssh://user@host:22`), and whether to keep the
+   bell and push quiet at night (`SCRUBJAY_QUIET_HOURS`, e.g. `22:00-07:00`). Where Claude sessions
+   are kept in tmux, ask whether they get Remote Control
+   (`SCRUBJAY_CLAUDE_RC=on|off`): say plainly that whoever is in their claude.ai account can then steer
+   those agents, and that Trusted Devices in claude.ai limits that to enrolled devices; and whether to enable
    cross-machine memory (on the `git` backend this puts real filesystem paths in a private GitHub
    repo — surface that trade-off, don't just enable it).
 2. **Confirm, then run non-interactively** from the clone, e.g.:

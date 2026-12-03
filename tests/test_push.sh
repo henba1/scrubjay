@@ -211,6 +211,49 @@ assert_contains "none configured: a note" "$(bash "$APP/bin/sj-doctor.sh" harnes
 assert_contains "half configured: a failure" "$(SCRUBJAY_NTFY_URL=http://x bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "SCRUBJAY_NTFY_TOPIC is not set"
 assert_contains "a bad mode: a failure" "$(SCRUBJAY_NTFY_URL=http://x SCRUBJAY_NTFY_TOPIC=t SCRUBJAY_PUSH=yes bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "is not off, detached or always"
 
+section "a tap opens the session: the Claude app with Remote Control, else the SSH app"
+export SCRUBJAY_NTFY_URL=http://ntfy.example:8080 SCRUBJAY_NTFY_TOPIC="$TOPIC"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "nothing set: no click" "null" "$(jq -r .click <<<"$b")"
+assert_eq "nothing set: no button" "null" "$(jq -r .actions <<<"$b")"
+export SCRUBJAY_PUSH_SSH_URL="ssh://me@10.0.0.5:22"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "an SSH link: the tap opens it" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$b")"
+assert_eq "an SSH link alone: no second button for it" "null" "$(jq -r .actions <<<"$b")"
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+echo '{"sessionId":"'$S'","bridgeSessionId":"session_01AbCdEf"}' > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "Remote Control: the tap opens the Claude session" "https://claude.ai/code/session_01AbCdEf" "$(jq -r .click <<<"$b")"
+assert_eq "and a Terminal button" "Terminal ssh://me@10.0.0.5:22" "$(jq -r '.actions[0] | "\(.label) \(.url)"' <<<"$b")"
+assert_contains "the link in the text, too" "$(jq -r .message <<<"$b")" "claude: https://claude.ai/code/session_01AbCdEf"
+echo '{"bridgeSessionId":"x\"; evil"}' > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+assert_eq "an id that is not one: back to the SSH link" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$(last_body)")"
+rm -f "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+SCRUBJAY_PUSH_SSH_URL='ssh://me@host; rm' bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "a link with a space is not used" "null" "$(jq -r .click <<<"$(last_body)")"
+bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "test-push: the tap opens the SSH app" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$(last_body)")"
+assert_contains "sj-doctor says what a tap opens" "$(bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "push: a tap opens this host in your SSH app"
+unset SCRUBJAY_PUSH_SSH_URL SCRUBJAY_NTFY_URL SCRUBJAY_NTFY_TOPIC
+
+section "quiet hours: no push in the window, test-push regardless"
+export SCRUBJAY_NTFY_URL=http://ntfy.example:8080 SCRUBJAY_NTFY_TOPIC="$TOPIC" SCRUBJAY_QUIET_HOURS=22:00-07:00
+before="$(pushes)"
+for t in 22:00 23:59 00:00 06:59; do forget; SJ_NOTIFY_NOW=$t mark working; SJ_NOTIFY_NOW=$t mark waiting; done; settle $((before + 1))
+assert_eq "22:00, 23:59, 00:00, 06:59: nothing" "$before" "$(pushes)"
+forget; SJ_NOTIFY_NOW=07:00 mark working; SJ_NOTIFY_NOW=07:00 mark waiting; settle $((before + 1))
+assert_eq "07:00: pushed" $((before + 1)) "$(pushes)"
+before="$(pushes)"
+forget; SCRUBJAY_QUIET_HOURS=12-13 SJ_NOTIFY_NOW=12:30 mark working; SCRUBJAY_QUIET_HOURS=12-13 SJ_NOTIFY_NOW=12:30 mark waiting; settle $((before + 1))
+assert_eq "a window within a day: 12:30 in 12-13, nothing" "$before" "$(pushes)"
+SJ_NOTIFY_NOW=23:00 bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "test-push goes out regardless" $((before + 1)) "$(pushes)"
+unset SCRUBJAY_NTFY_URL SCRUBJAY_NTFY_TOPIC SCRUBJAY_QUIET_HOURS
+
 section "setup: a random topic into the config, never printed"
 C="$HOME/.config/scrubjay/config"
 cfg_vals() {  # URL|TOPIC as the config sets them

@@ -32,6 +32,17 @@
 # SCRUBJAY_PUSH_MIN_TURN seconds (300) with the start of the agent's last reply. One push per session
 # per change, and the same kind again for that session within 10 minutes is dropped.
 #
+# A tap on the push opens the session. A Claude session with Remote Control (bin/sj-keep.sh,
+# SCRUBJAY_CLAUDE_RC=on) opens at claude.ai/code/<id>: the Claude app, where its prompt can be
+# answered. The id is the registry's bridgeSessionId (~/.claude/sessions/<pid>.json), which Claude
+# Code does not document — without it, the push falls back. Otherwise, and as a "Terminal" button
+# beside it, SCRUBJAY_PUSH_SSH_URL: this host in an SSH app on the phone (ssh://user@host:port), where
+# the push's `attach:` line gets you in.
+#
+# Quiet hours: SCRUBJAY_QUIET_HOURS=22:00-07:00 (local time; a window may wrap midnight) — neither the
+# bell nor a push in that window. They are dropped, not held for the morning. test and test-push still
+# go out: you asked for them. A malformed value is ignored (sj-doctor says so).
+#
 # The topic is a capability — whoever knows it can read and publish — so it travels in the request
 # body, never on a command line, and is never printed. It never prints (but test-push) and never fails
 # a hook.
@@ -39,6 +50,16 @@ set -uo pipefail
 
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEDUPE=600
+
+# quiet_now — 0 inside SCRUBJAY_QUIET_HOURS. SJ_NOTIFY_NOW=HH:MM stands in for the clock in tests.
+quiet_now() {
+  local q="${SCRUBJAY_QUIET_HOURS:-}" from to now
+  [ -n "$q" ] || return 1
+  from="$(sj_quiet_minutes "${q%%-*}")" && to="$(sj_quiet_minutes "${q#*-}")" || return 1
+  now="$(sj_quiet_minutes "${SJ_NOTIFY_NOW:-$(date +%H:%M)}")" || return 1
+  if [ "$from" -le "$to" ]; then [ "$now" -ge "$from" ] && [ "$now" -lt "$to" ]
+  else [ "$now" -ge "$from" ] || [ "$now" -lt "$to" ]; fi
+}
 
 bell() {  # bell <tty>
   local t="$1" dev
@@ -86,13 +107,18 @@ http() {
   return "$rc"
 }
 
-# send <title> <message> <priority 1-5> <tag> — 0 when the server took it. ntfy's JSON form: the topic
-# is a field of the body, POSTed to the server's root.
+# send <title> <message> <priority 1-5> <tag> [click-url] [terminal-url] — 0 when the server took it.
+# ntfy's JSON form: the topic is a field of the body, POSTed to the server's root. A terminal URL that
+# is not already the click becomes a "Terminal" button.
 send() {
   local d rc
   d="$(umask 077; mktemp -d 2>/dev/null)" || return 1
   jq -nc --arg topic "$SCRUBJAY_NTFY_TOPIC" --arg title "$1" --arg message "$2" --argjson priority "$3" --arg tag "$4" \
-    '{topic: $topic, title: $title, message: $message, priority: $priority, tags: [$tag]}' > "$d/body" 2>/dev/null &&
+         --arg click "${5:-}" --arg term "${6:-}" \
+    '{topic: $topic, title: $title, message: $message, priority: $priority, tags: [$tag]}
+     + (if $click != "" then {click: $click} else {} end)
+     + (if $term != "" and $term != $click then {actions: [{action: "view", label: "Terminal", url: $term}]} else {} end)' \
+    > "$d/body" 2>/dev/null &&
     http post "" "$d/body" >/dev/null
   rc=$?
   rm -rf "$d"
@@ -114,10 +140,28 @@ excerpt() {  # excerpt <sid> <cwd>
   printf '%s' "$r"
 }
 
+# ssh_url — SCRUBJAY_PUSH_SSH_URL when it looks like a URL (scheme://…, no spaces or quotes)
+ssh_url() {
+  local u="${SCRUBJAY_PUSH_SSH_URL:-}"
+  case "$u" in *[\"\'\`\ ]*) return 0 ;; [a-z]*://?*) printf '%s' "$u" ;; esac
+}
+
+# rc_url <pid> — the Claude Remote Control page of the session that process runs, if it has one
+rc_url() {
+  local reg id
+  [ -n "$1" ] && [ "$(sj_harness)" = claude ] || return 0
+  sj_load_adapter claude 2>/dev/null || return 0
+  reg="$(sjh_config_dir 2>/dev/null)/sessions/$1.json"
+  id="$(jq -r '.bridgeSessionId // empty' "$reg" 2>/dev/null)"
+  case "$id" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+  printf 'https://claude.ai/code/%s' "$id"
+}
+
 push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
   local sid="$1" state="$2" pid="$3" cwd="$4" turn="${5:-0}" mode line session="" attached=0 kind prio tag \
-        min dir lts now title body proj how short
+        min dir lts now title body proj how short rc term
   push_on || return 0
+  quiet_now && return 0
   mode="${SCRUBJAY_PUSH:-detached}"
   [ "$pid" = - ] && pid=""; [ "$cwd" = - ] && cwd=""
   case "$sid" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
@@ -159,11 +203,13 @@ push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
     sleep "${SJ_NOTIFY_SETTLE:-1}"   # the Stop hook can run a moment before the reply is on disk
     body="$(excerpt "$sid" "$cwd")"; [ -n "$body" ] || body="The agent finished a turn."
   fi
+  rc="$(rc_url "$pid")"; term="$(ssh_url)"
   body="$body
 folder: $(sj_pretty_path "${cwd:-?}")
 session: $short${session:+ · tmux $session}
-attach: $how"
-  if send "$title" "$body" "$prio" "$tag"; then
+attach: $how${rc:+
+claude: $rc}"
+  if send "$title" "$body" "$prio" "$tag" "${rc:-$term}" "$term"; then
     printf '%s ok %s %s\n' "$now" "$kind" "$short" > "$dir/last"
   else
     printf '%s fail %s %s\n' "$now" "$kind" "$short" > "$dir/last"
@@ -231,10 +277,14 @@ case "${1:-}" in
     if [ "$1" = health ]; then
       case "$(http get v1/health)" in *'"healthy":true'*) exit 0 ;; *) exit 1 ;; esac
     fi
-    if send "scrubjay test from $(sj_host)" "A test push from sj-notify.sh test-push. Agents waiting for you will look like this." 3 bird
+    term="$(ssh_url)"; msg="A test push from sj-notify.sh test-push. Agents waiting for you will look like this."
+    [ -n "$term" ] && msg="$msg
+A tap opens this host in your SSH app ($term)."
+    if send "scrubjay test from $(sj_host)" "$msg" 3 bird "$term"
     then echo "sj-notify: test push sent to ${SCRUBJAY_NTFY_URL%/} (topic hidden)"
     else echo "sj-notify: the push server at ${SCRUBJAY_NTFY_URL%/} did not take the test push" >&2; exit 1; fi ;;
   ''|*[!0-9]*) ;;
-  *) bell "$(ps -o tty= -p "$1" 2>/dev/null | tr -d ' ')" ;;
+  *) . "$APP/bin/lib.sh"; sj_load_config
+     quiet_now || bell "$(ps -o tty= -p "$1" 2>/dev/null | tr -d ' ')" ;;
 esac
 exit 0
