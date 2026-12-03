@@ -168,6 +168,20 @@ A tap on a push opens the session it's about:
   `SCRUBJAY_PUSH_SSH_URL=ssh://you@10.0.0.5:22`. Run the push's `attach:` line there. A Claude push
   carries the SSH link as a **Terminal** button, too.
 
+Once you're logged in, you don't have to type or copy the `attach:` line: at an SSH login, scrubjay
+asks right away when a push went out in the last 30 minutes for an agent that is still waiting and
+nobody is attached to:
+
+```text
+scrubjay: rc-test · f30ad503 is waiting for a permission (push 13:52)
+attach? [Y/n]
+```
+
+Enter takes you in. Several waiting agents get a numbered list, newest push first. It asks once per
+login, only in an interactive shell outside tmux, so scripts, `scp` and the like never see it.
+`SCRUBJAY_LOGIN_OFFER=off` turns it off; `SCRUBJAY_LOGIN_OFFER_WINDOW` (seconds, default 1800) sets
+how recent the push must be. `sj offer` asks the same question any time.
+
 Each host sets its own link, since a push should open the host it came from. Whether your SSH app
 opens `ssh://` links is the app's business: check with `sj-notify.sh test-push`, which taps through
 to the link.
