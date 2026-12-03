@@ -260,7 +260,8 @@ chmod +x "$SANDBOX/stubbin/rcagent"
 PRES="$(bash -c '. "$1/bin/lib.sh"; sj_progress_dir' _ "$APP")/presence"
 host="$(bash -c '. "$1/bin/lib.sh"; sj_host' _ "$APP")"
 : > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
-ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- rcagent --model opus >/dev/null 2>&1
+mkdir -p "$SANDBOX/rcbin"; ln -sf "$SANDBOX/stubbin/rcagent" "$SANDBOX/rcbin/claude"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- "$SANDBOX/rcbin/claude" --model opus >/dev/null 2>&1
 got="$(head -n 1 "$SANDBOX/rc.calls")"
 assert_contains "the flag, named after host and session" "$got" "args=[--remote-control][$host · sj-claude-my-project][--model][opus]"
 assert_contains "the presence file is set" "$got" "presence=$PRES/sj-claude-my-project"
@@ -279,6 +280,15 @@ assert_contains "not for another harness" "$(cat "$SANDBOX/rc.calls")" "args=[] 
 ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --detach --as claude -- rcagent >/dev/null 2>&1
 assert_contains "--detach: the flag too" "$(head -n 1 "$SANDBOX/rc.calls")" "[--remote-control]"
 assert_eq "--detach: nobody attached, not present" "" "$(sed -n 2p "$SANDBOX/rc.calls")"
+cat > "$SANDBOX/stubbin/rcwrap" <<'EOF2'
+#!/usr/bin/env bash
+shift; exec rcagent "$@"
+EOF2
+chmod +x "$SANDBOX/stubbin/rcwrap"
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- bash "$SANDBOX/stubbin/rcwrap" 48a9b66a >/dev/null 2>&1
+assert_contains "a wrapper --as claude: the flag last, handed on (not to bash)" "$(head -n 1 "$SANDBOX/rc.calls")" \
+  "args=[--remote-control][$host · sj-claude-my-project] presence="
 mkdir -p "$PRES"; : > "$PRES/sj-claude-x.rc"; : > "$PRES/sj-claude-x"
 bash "$KEEP" presence sj-claude-x
 assert_eq "presence: no client, the file goes" "no" "$([ -f "$PRES/sj-claude-x" ] && echo yes || echo no)"
