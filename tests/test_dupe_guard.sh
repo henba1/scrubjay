@@ -29,7 +29,7 @@ other() {
   local pid; sleep 600 >/dev/null 2>&1 & pid=$!
   jq -nc --arg s "$S" --argjson p "$pid" --arg st "$1" --argjson t "$(( (NOW - $2) * 1000 ))" \
     '{sessionId: $s, pid: $p, status: $st, statusUpdatedAt: $t, cwd: "/w"}' > "$CLAUDE_CONFIG_DIR/sessions/$pid.json"
-  [ -n "${3:-}" ] && printf '%s\t%s\t%s\n' "$pid" "$3" "${4:-0}" >> "$SANDBOX/tmux.panes"
+  [ -n "${3:-}" ] && printf '%s\t%%%s\t%s\t%s\n' "$pid" "$pid" "$3" "${4:-0}" >> "$SANDBOX/tmux.panes"
   echo "$pid"
 }
 reset() {

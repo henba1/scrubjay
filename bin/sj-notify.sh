@@ -162,11 +162,12 @@ push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
         min dir lts now title body proj how short rc term
   push_on || return 0
   quiet_now && return 0
+  sj_load_keeper 2>/dev/null || return 0
   mode="${SCRUBJAY_PUSH:-detached}"
   [ "$pid" = - ] && pid=""; [ "$cwd" = - ] && cwd=""
   case "$sid" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
   case "$turn" in ''|*[!0-9]*) turn=0 ;; esac
-  if [ -n "$pid" ] && line="$(sj_tmux_pane_of "$pid")"; then
+  if [ -n "$pid" ] && line="$(sj_keeper_place_of "$pid")"; then
     IFS=$'\t' read -r _ _ session attached <<<"$line"
     [ "$attached" -gt 0 ] 2>/dev/null && attached=1 || attached=0
   fi
@@ -193,7 +194,7 @@ push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
   # The front door's own way back, once there is one (bin/sj.sh); tmux's otherwise.
   if [ -z "$session" ]; then how="not in tmux (pid ${pid:-?})"
   elif [ -f "$APP/bin/sj.sh" ] && grep -q 'attach' "$APP/bin/sj.sh" 2>/dev/null; then how="sj attach ${sid:0:8}"
-  else how="tmux attach -t $session"; fi
+  else how="$(sjk_attach_hint "$session")"; fi
   if [ "$kind" = waiting ]; then
     title="$proj on $(sj_host): waiting for a permission"
     body="An agent stopped at a permission prompt."

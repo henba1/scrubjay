@@ -744,21 +744,30 @@ sj_session_last_reply() {  # sj_session_last_reply <transcript.jsonl>
     | tail -c 1500
 }
 
-# Which tmux pane a process runs in, and whether anyone is looking at it: bin/sj-reap.sh (never reap
-# an attached agent) and bin/sj-notify.sh (push to the phone only when nobody is). SJ_KEEP_TMUX names
-# the tmux binary, which tests point at a stub.
-sj_tmux_panes() {  # TSV <pane_pid> <pane_id> <session> <attached clients>
-  local t="${SJ_KEEP_TMUX:-tmux}"
-  sj_has "$t" || return 0
-  "$t" list-panes -a -F "#{pane_pid}$(printf '\t')#{pane_id}$(printf '\t')#{session_name}$(printf '\t')#{session_attached}" 2>/dev/null
+# Where kept agents live: the keeper (bin/keepers/<SCRUBJAY_KEEPER>.sh, default tmux; contract in
+# bin/keepers/README.md). sj-reap (never reap an attached agent), sj-notify (push only when nobody is
+# looking) and sj (attach, resume, the login offer) go through it rather than through tmux.
+sj_keeper() { printf '%s' "${SCRUBJAY_KEEPER:-tmux}"; }
+
+sj_load_keeper() {  # sj_load_keeper — define the sjk_* functions of this machine's keeper
+  local k f
+  k="$(sj_keeper)"
+  [ "${_SJ_KEEPER_LOADED:-}" = "$k" ] && return 0
+  f="$(sj_app)/bin/keepers/$k.sh"
+  [ -f "$f" ] || { echo "scrubjay: unknown keeper '$k' (no $f)" >&2; return 1; }
+  # shellcheck source=/dev/null  # keeper chosen at runtime; see bin/keepers/<keeper>.sh
+  . "$f"
+  _SJ_KEEPER_LOADED="$k"
 }
 
-sj_tmux_pane_of() {  # sj_tmux_pane_of <pid> [panes-tsv] — the pane line whose process is <pid> or an ancestor
-  local p="$1" panes line
-  if [ $# -ge 2 ]; then panes="$2"; else panes="$(sj_tmux_panes)"; fi
+# sj_keeper_place_of <pid> [places-tsv] — the place line (sjk_places) whose root is <pid> or an ancestor
+sj_keeper_place_of() {
+  local p="$1" places line
+  sj_load_keeper || return 1
+  if [ $# -ge 2 ]; then places="$2"; else places="$(sjk_places)"; fi
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || return 1
-    line="$(awk -F '\t' -v p="$p" '$1 == p {print; exit}' <<<"$panes")"
+    line="$(awk -F '\t' -v p="$p" '$1 == p {print; exit}' <<<"$places")"
     [ -n "$line" ] && { printf '%s' "$line"; return 0; }
     p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
   done

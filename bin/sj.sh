@@ -58,6 +58,7 @@ set -uo pipefail
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$APP/bin/lib.sh"
 sj_load_config
+sj_load_keeper || exit 1
 
 TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"              # tests point these at stubs
 SSH_BIN="${SJ_SSH:-ssh}"
@@ -290,10 +291,6 @@ pick() {
 }
 
 # ── getting in ──────────────────────────────────────────────────────────────────────────────────────
-tmux_attach() {  # tmux_attach <name> — never returns
-  if [ -n "${TMUX:-}" ]; then exec "$TMUX_BIN" switch-client -t "=$1"; fi
-  exec "$TMUX_BIN" attach-session -t "=$1"
-}
 
 ssh_alias() {  # ssh_alias <host> — the SSH config alias that reaches <host>, or 1
   local pair hn
@@ -324,8 +321,10 @@ remote_attach() {  # remote_attach <host> <sid> — never returns on success
     echo "    $SSH_BIN -t $alias    then    sj ls"
     return 1
   fi
-  say "attaching over ssh: $SSH_BIN -t $alias tmux attach -t =$name"
-  exec "$SSH_BIN" -t "$alias" tmux attach-session -t "=$name"
+  local -a there
+  read -r -a there <<<"$(sjk_remote_attach "$name")"
+  say "attaching over ssh: $SSH_BIN -t $alias ${there[*]}"
+  exec "$SSH_BIN" -t "$alias" "${there[@]}"
 }
 
 # launch <cmd…> — run an agent the way the shell integration would: through sj-keep (so it lands in
@@ -362,8 +361,8 @@ cmd_where() {
 cmd_attach() {
   local want="${1:-}" rows sid hit host tmux att pid
   [ -n "$want" ] || { echo "usage: sj attach <tmux-name|sid|sid8>" >&2; return 2; }
-  if sj_has "$TMUX_BIN" && "$TMUX_BIN" has-session -t "=$want" 2>/dev/null; then
-    say "attaching to tmux session '$want'"; tmux_attach "$want"
+  if sjk_has "$want"; then
+    say "attaching to tmux session '$want'"; sjk_attach "$want"
   fi
   is_sid "$want" || { say "no tmux session '$want' here, and it is not a session id"; return 1; }
   rows="$(collect)"
@@ -377,7 +376,7 @@ cmd_attach() {
       return 1
     fi
     say "attaching to tmux session '$tmux'$([ "$att" = 1 ] && echo ', already attached elsewhere (tmux shares it)')"
-    tmux_attach "$tmux"
+    sjk_attach "$tmux"
   fi
   hit="$(remote_live "$sid" "$rows")"
   if [ -n "$hit" ]; then
@@ -417,7 +416,7 @@ cmd_resume() {
       if [ "$force" = 0 ] && [ "$tmux" != - ]; then
         say "${sid:0:8} is still running here ($state), in tmux session '$tmux'$([ "$att" = 1 ] && echo ', attached elsewhere too')."
         say "attaching to it: a fresh resume would be a second copy, and the two would diverge."
-        tmux_attach "$tmux"
+        sjk_attach "$tmux"
       elif [ "$force" = 0 ]; then
         say "${sid:0:8} is still running here outside tmux (pid $pid), in the terminal it was started from."
         say "a second copy would diverge from it, so sj will not start one. Go back to that terminal, or"
@@ -479,7 +478,7 @@ cmd_resume() {
 offer_rows() {  # TSV <push-ts> <sid> <state> <tmux session> <project>, newest first, one per sid
   local f b sid ts lease state pid cwd line session attached panes window="${SCRUBJAY_LOGIN_OFFER_WINDOW:-1800}"
   case "$window" in ''|*[!0-9]*) window=1800 ;; esac
-  panes="$(sj_tmux_panes)"
+  panes="$(sjk_places)"
   for f in "$RUN/notify/"*.push; do
     [ -f "$f" ] || continue
     b="$(basename "$f" .push)"; sid="${b%.*}"
@@ -490,7 +489,7 @@ offer_rows() {  # TSV <push-ts> <sid> <state> <tmux session> <project>, newest f
     IFS="$TAB" read -r state pid cwd < <(jq -r '[.state // "", .pid // "", .cwd // ""] | @tsv' "$lease" 2>/dev/null)
     case "$state" in waiting|idle) ;; *) continue ;; esac
     if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then continue; fi
-    line="$(sj_tmux_pane_of "$pid" "$panes")" || continue
+    line="$(sj_keeper_place_of "$pid" "$panes")" || continue
     IFS="$TAB" read -r _ _ session attached <<<"$line"
     [ "${attached:-0}" = 0 ] || continue
     printf '%s\t%s\t%s\t%s\t%s\n' "$ts" "$sid" "$state" "$session" "$(basename "${cwd:-?}")"
@@ -520,7 +519,7 @@ cmd_offer() {
     *) if [ "$n" -gt 1 ] && [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then pick="$ans"; else return 0; fi ;;
   esac
   session="$(printf '%s\n' "$rows" | sed -n "${pick}p" | cut -f4)"
-  [ -n "$session" ] && tmux_attach "$session"
+  [ -n "$session" ] && sjk_attach "$session"
 }
 
 usage() { awk 'NR > 4 && /^#/ {sub(/^# ?/, ""); print; next} NR > 4 {exit}' "${BASH_SOURCE[0]}"; }
