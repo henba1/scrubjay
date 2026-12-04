@@ -15,6 +15,7 @@ keeper.
 | Keeper | A place is | A group is | Started by |
 |---|---|---|---|
 | `tmux` | a pane (`%id`) | the tmux session `sj-<harness>-<folder>[-N]` | `bin/sj-keep.sh` |
+| `hc` | a herdr-core terminal (`t7`) | its name, `sj-<harness>-<folder>[-N]` | `bin/sj-keep.sh` |
 | `none` | – | – | nothing: agents run where they were started |
 
 ## Contract
@@ -32,11 +33,16 @@ Every keeper defines:
 | `sjk_capture <place> [all]` | its screen; with `all`, the scrollback too |
 | `sjk_close <place>` | close it, whatever still runs there |
 | `sjk_strays <now>` | TSV `<place> <group> <idle seconds> <exit line>`: detached places whose agent has exited, oldest first |
+| `sjk_inside` | 0 when this terminal already is one of the keeper's places |
+| `sjk_groups` | TSV `<created epoch> <group> <attached 0|1> <cwd>`, the live `sj-*` groups |
+| `sjk_group_name <name>` | the name made acceptable to the keeper |
+| `sjk_start <group> <attach 0|1> <harness> -- <argv…>` | run argv in a new group in this folder; with `1`, on this terminal until the person detaches |
+| `sjk_detach_keys` | how a person detaches, in words |
 
 Built on them in `bin/lib.sh`: `sj_keeper_place_of <pid> [places]`, the place line of a process or of
 its nearest ancestor that is a place's root.
 
-Users: `bin/sj.sh` (attach, resume, the login offer), `bin/sj-reap.sh` (rows, reaping, strays),
+Users: `bin/sj-keep.sh` (starting, the "attach instead?" offer, `ls`), `bin/sj.sh` (attach, resume, the login offer), `bin/sj-reap.sh` (rows, reaping, strays),
 `bin/sj-notify.sh` (push only when nobody is attached). The tmux status bar (`bin/sj-status.sh`) and
 the popup picker (`bin/sj-pick.py`) are tmux's own interface, not a keeper's: they stay tmux whatever
 keeps the agents.

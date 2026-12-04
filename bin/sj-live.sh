@@ -37,6 +37,23 @@ owner_pid() {
   done
 }
 
+# hc_mark <sid> <state> <pid> — in an hc terminal (bin/keepers/hc.sh): the terminal carries the
+# session's id and state as labels (sj.sid, sj.state), which any harness's lifecycle reaches, and
+# sj-keep.sh's announcer reads <run>/keep/<terminal> to know which conversation to bring back if the
+# hc core is lost. Detached: a slow core must not hold up the hook.
+hc_mark() {
+  local t="$HC_TERMINAL_ID" d hc="${SJ_HC_BIN:-hc}"
+  case "$t" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
+  d="$(sj_progress_dir)/keep"
+  if [ "$2" = ended ]; then
+    [ "$(cut -f1 "$d/$t" 2>/dev/null)" = "$1" ] && rm -f "$d/$t"
+  elif [ -n "$3" ] && mkdir -p "$d" 2>/dev/null; then
+    printf '%s\t%s\n' "$1" "$3" > "$d/.$t.$$" && mv -f "$d/.$t.$$" "$d/$t"
+  fi
+  sj_has "$hc" && nohup "$hc" label "$t" "sj.sid=$1" "sj.state=$2" </dev/null >/dev/null 2>&1 &
+  return 0
+}
+
 mark() {  # mark <sid> <state> [cwd]
   local sid="$1" state="$2" cwd="${3:-}" dir pid start tmp
   case "$state" in working|waiting|idle|ended) ;; *) echo "sj-live: no such state: $state" >&2; return 2 ;; esac
@@ -74,6 +91,7 @@ mark() {  # mark <sid> <state> [cwd]
           </dev/null >/dev/null 2>&1 &
       fi ;;
   esac
+  [ -n "${HC_TERMINAL_ID:-}" ] && hc_mark "$sid" "$state" "$pid"
   tmp="$dir/.$sid.$$"
   jq -nc --arg sid "$sid" --arg harness "$(sj_harness)" --arg host "$(sj_host)" --arg state "$state" \
     --arg cwd "$cwd" --arg pid "$pid" --arg start "$start" --argjson ts "$now" --arg turn "$turn" \

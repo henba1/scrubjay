@@ -49,28 +49,47 @@ SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE
 
 # ── inside the tmux session: become the caller's environment, then run ─────────────────────────────
 # Top level on purpose: sourcing `declare -x` lines inside a function would make them local.
+# `--inner <envfile|-> [--as <harness>] -- <cmd…>`; "-" when there is no caller to take it from (hc
+# running a resume command after the core was lost).
 if [ "${1:-}" = --inner ]; then
-  envf="${2:-}"; shift 2; [ "${1:-}" = -- ] && shift
+  envf="${2:-}"; shift 2; inner_as=""
+  [ "${1:-}" = --as ] && { inner_as="${2:-}"; shift 2; }
+  [ "${1:-}" = -- ] && shift
   if [ -f "$envf" ]; then
-    # A tmux server that is already running hands a new session ITS environment, which may be days
-    # old (another SSH_AUTH_SOCK, PATH, CLAUDE_CONFIG_DIR …). Replace it with the caller's, keeping
-    # only what tmux itself set for this pane.
-    _t="${TMUX:-}" _tp="${TMUX_PANE:-}"
+    # A keeper that is already running (a tmux server, the hc core) hands a new session ITS
+    # environment, which may be days old (another SSH_AUTH_SOCK, PATH, CLAUDE_CONFIG_DIR …). Replace
+    # it with the caller's, keeping only what the keeper itself set for this place.
+    _t="${TMUX:-}" _tp="${TMUX_PANE:-}" _ht="${HC_TERMINAL_ID:-}" _hs="${HC_TERMINAL_SOCKET:-}" _ho="${OSC7577_TOKEN:-}"
     for _v in $(compgen -e); do unset "$_v" 2>/dev/null; done
     # shellcheck disable=SC1090  # written by `export -p` below, moments ago
     . "$envf" 2>/dev/null
     rm -f "$envf"
-    export TMUX="$_t" TMUX_PANE="$_tp"; unset _t _tp _v
-    # Launched from inside an agent (the sj picker, an agent running `sj resume`), the caller's
-    # environment carries that agent's own session: its id, pid, messaging socket. Claude then starts
-    # as its child and never enters the live-session registry — no sj ls, no reaping, no Remote
-    # Control link. A kept session is a new agent of its own.
-    for _v in $(compgen -e); do
-      case "$_v" in
-        CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_SESSION_*|CLAUDE_CODE_CHILD_*|CLAUDE_CODE_MESSAGING_*|\
-        CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_EXECPATH) unset "$_v" ;;
-      esac
-    done; unset _v
+    export TMUX="$_t" TMUX_PANE="$_tp"
+    [ -n "$_ht" ] && export HC_TERMINAL_ID="$_ht" HC_TERMINAL_SOCKET="$_hs" OSC7577_TOKEN="$_ho"
+    unset _t _tp _ht _hs _ho _v
+  fi
+  # Launched from inside an agent (the sj picker, an agent running `sj resume`), the caller's
+  # environment carries that agent's own session: its id, pid, messaging socket. Claude then starts
+  # as its child and never enters the live-session registry — no sj ls, no reaping, no Remote
+  # Control link. A kept session is a new agent of its own. The same holds for a keeper started from
+  # an agent, whose environment every session it runs inherits.
+  for _v in $(compgen -e); do
+    case "$_v" in
+      CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_SESSION_*|CLAUDE_CODE_CHILD_*|CLAUDE_CODE_MESSAGING_*|\
+      CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_EXECPATH|CLAUDE_CODE_BRIDGE_*|CLAUDE_CLIENT_PRESENCE_FILE) unset "$_v" ;;
+    esac
+  done; unset _v
+  # This session's own presence file comes from launch_cmd, never from the caller: an agent's
+  # inherited one would be deleted by the trap below when this session ends.
+  if [ -n "${SJ_KEEP_PRESENCE_FILE:-}" ]; then export CLAUDE_CLIENT_PRESENCE_FILE="$SJ_KEEP_PRESENCE_FILE"; fi
+  unset SJ_KEEP_PRESENCE_FILE
+  # In an hc terminal: the announcer tells hc how to bring this conversation back if the core is
+  # lost (OSC 7577). It holds the token; the agent and everything it runs never see it.
+  announcer=""
+  if [ -n "${HC_TERMINAL_ID:-}" ] && [ -n "${OSC7577_TOKEN:-}" ]; then
+    _tok="$OSC7577_TOKEN"; unset OSC7577_TOKEN
+    OSC7577_TOKEN="$_tok" bash "$SELF" announce "$$" "${inner_as:-$(basename "$1")}" </dev/null 2>/dev/null &
+    announcer=$!; unset _tok
   fi
   # The presence files go with the session, also when tmux kills it (kill-session: SIGHUP).
   if [ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ]; then
@@ -78,8 +97,10 @@ if [ "${1:-}" = --inner ]; then
     trap 'exit 129' HUP; trap 'exit 143' TERM
   fi
   "$@"; rc=$?
+  [ -n "$announcer" ] && kill "$announcer" 2>/dev/null
   # An agent that fails at startup would otherwise take its error message with the closing session.
-  if [ "$rc" -ne 0 ]; then
+  # hc keeps a finished terminal's screen, and `sj attach` reports how it ended.
+  if [ "$rc" -ne 0 ] && [ -z "${HC_TERMINAL_ID:-}" ]; then
     printf '\n[scrubjay] %s exited with status %d. Press Enter to close this session.\n' "$1" "$rc"
     read -r _ || true
   fi
@@ -88,7 +109,49 @@ fi
 
 APP="$(cd -P "$(dirname "$SELF")/.." && pwd)"
 . "$APP/bin/lib.sh"
-TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"   # tests point this at a stub
+TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"   # tests point this at a stub (presence: tmux's own hooks)
+
+# ── sj-keep.sh announce <inner pid> <harness> — in an hc terminal, beside the agent ─────────────────
+# hc brings a kept terminal back after its core is lost by running what a process in it last
+# announced (OSC 7577), as long as that process is gone and was not the terminal's root. The agent
+# cannot announce itself, so this does it for the agent: once the session id is known (sj-live.sh
+# mark writes <run>/keep/<terminal>: sid, pid), and again whenever it changes (/clear, /resume, a
+# new process after a resume), it announces `sj-keep.sh --inner - -- <the harness's resume command>`
+# owned by the agent's pid. An agent that ends normally takes the record with it. Ends with --inner.
+if [ "${1:-}" = announce ]; then
+  inner="${2:-}" h="${3:-claude}" tok="${OSC7577_TOKEN:-}"; unset OSC7577_TOKEN
+  [ -n "$tok" ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ "${inner:-0}" -gt 1 ] 2>/dev/null || exit 0
+  case "$HC_TERMINAL_ID" in *[!A-Za-z0-9_-]*) exit 0 ;; esac
+  sj_load_config
+  f="$(sj_progress_dir)/keep/$HC_TERMINAL_ID"
+  b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
+  sha256() {
+    if sj_has sha256sum; then sha256sum | cut -d' ' -f1
+    elif sj_has shasum; then shasum -a 256 | cut -d' ' -f1
+    else openssl dgst -sha256 -r | cut -d' ' -f1; fi
+  }
+  last=""
+  while kill -0 "$inner" 2>/dev/null; do
+    sid="" pid=""
+    [ -f "$f" ] && IFS=$'\t' read -r sid pid < "$f"
+    if [ -n "$sid" ] && [ "$sid	$pid" != "$last" ] && kill -0 "$pid" 2>/dev/null; then
+      resume="$(sj_adapter_call "$h" sjh_resume_cmd "$sid" 2>/dev/null)"
+      if [ -n "$resume" ]; then
+        read -r -a words <<<"$resume"
+        argv=""
+        for w in bash "$SELF" --inner - --as "$h" -- "${words[@]}"; do argv="$argv${argv:+,}$(b64 "$w")"; done
+        body="pid=$pid:time=$(date +%s):argv=$argv:cwd=$(b64 "$PWD")"
+        printf '\033]7577;%s:mac=%s\033\\' "$body" "$(printf '%s' "$body:$tok" | sha256)"
+        last="$sid	$pid"
+      fi
+    fi
+    sleep "${SJ_ANNOUNCE_EVERY:-2}"
+  done
+  exit 0
+fi
+
+sj_load_config
+sj_load_keeper
 
 # ── sj-keep.sh presence <session> — the tmux hooks: the file exists while a client is attached ──────
 # Only for a session started with Remote Control (its .rc marker), so other sessions leave nothing.
@@ -104,11 +167,12 @@ fi
 
 # ── sj-keep.sh ls ─────────────────────────────────────────────────────────────────────────────────
 if [ "${1:-}" = ls ]; then
-  sj_has "$TMUX_BIN" || { echo "sj-keep: tmux is not installed"; exit 0; }
-  rows="$("$TMUX_BIN" list-sessions -F '#{session_name}	#{?session_attached,attached,detached}	#{session_path}' 2>/dev/null | grep '^sj-')"
+  sjk_available || { echo "sj-keep: $(sj_keeper) is not installed"; exit 0; }
+  rows="$(sjk_groups)"
   [ -n "$rows" ] || { echo "no kept sessions on $(sj_host)"; exit 0; }
-  printf '%s\n' "$rows" | while IFS=$'\t' read -r n a p; do printf '%-32s %-9s %s\n' "$n" "$a" "$p"; done
-  echo "reattach: tmux attach -t <name>   (detach again: Ctrl-b d)"
+  printf '%s\n' "$rows" | while IFS=$'\t' read -r _ n a p; do
+    printf '%-32s %-9s %s\n' "$n" "$([ "$a" = 1 ] && echo attached || echo detached)" "$p"; done
+  echo "reattach: $(sjk_attach_hint '<name>')   (detach again: $(sjk_detach_keys))"
   exit 0
 fi
 
@@ -159,7 +223,6 @@ interactive() {
 }
 
 decide() {  # prints "wrap" or "direct: <why>"
-  sj_load_config
   local mode="${SCRUBJAY_KEEP:-off}"
   case "$mode" in
     off|'') echo "direct: SCRUBJAY_KEEP is off"; return ;;
@@ -167,12 +230,12 @@ decide() {  # prints "wrap" or "direct: <why>"
     always) ;;
     *)      echo "direct: SCRUBJAY_KEEP='$mode' is not off|ssh|always"; return ;;
   esac
-  [ -n "${TMUX:-}" ] && { echo "direct: already inside tmux"; return; }
+  sjk_inside && { echo "direct: already inside $(sj_keeper)"; return; }
   [ "$on_tty" = 1 ] || { echo "direct: not a terminal"; return; }
   if [ "$force" = 0 ] && [ -n "$as" ] && ! interactive "$as" "${@:2}"; then  # args, not the command
     echo "direct: not an interactive $as session"; return
   fi
-  sj_has "$TMUX_BIN" || { echo "direct: tmux is not installed"; return; }
+  sjk_available || { echo "direct: $(sj_keeper) is not installed"; return; }
   echo wrap
 }
 
@@ -180,14 +243,14 @@ session_base() {  # sj-<harness>-<folder>, before any -2, -3 …
   local h="${as:-$(basename "$1")}" d
   d="$(basename "$PWD")"; [ "$PWD" = / ] && d=root
   # tmux reserves . and : in target names
-  printf 'sj-%s-%s' "$h" "$d" | tr -c 'A-Za-z0-9_-' '-' | cut -c1-48
+  sjk_group_name "sj-$h-$d"
 }
 
 session_name() {  # sj-<harness>-<folder>, unique among this server's sessions
   local base n i=2
   base="$(session_base "$@")"
   n="$base"
-  while "$TMUX_BIN" has-session -t "=$n" 2>/dev/null; do n="$base-$i"; i=$((i + 1)); done
+  while sjk_has "$n"; do n="$base-$i"; i=$((i + 1)); done
   printf '%s' "$n"
 }
 
@@ -205,11 +268,22 @@ resume_launch() {
   return 1
 }
 
+# resume_sid <cmd> <args…> — the session id a claude launch resumes, when it names one
+resume_sid() {
+  local a prev=""
+  [ "${as:-$(basename "$1")}" = claude ] || return 0
+  for a in "${@:2}"; do
+    case "$prev" in -r|--resume) printf '%s' "$a"; return ;; esac
+    case "$a" in --resume=*) printf '%s' "${a#--resume=}"; return ;; esac
+    prev="$a"
+  done
+}
+
 # detached_here <base> — this harness's detached sessions started in this folder, newest first
 detached_here() {
-  "$TMUX_BIN" list-sessions -F '#{session_created}	#{session_name}	#{?session_attached,attached,detached}	#{session_path}' 2>/dev/null |
+  sjk_groups |
     awk -F '\t' -v b="$1" -v d="$PWD" '
-      $3 == "detached" && $4 == d {
+      $3 == 0 && $4 == d {
         n = $2
         if (n == b || (index(n, b "-") == 1 && substr(n, length(b) + 2) ~ /^[0-9]+$/)) print
       }' |
@@ -220,6 +294,7 @@ detached_here() {
 claude_rc() {
   local a
   [ "${SCRUBJAY_CLAUDE_RC:-off}" = on ] || return 1
+  [ "$(sj_keeper)" = tmux ] || return 1          # its presence files follow tmux's attach hooks
   [ "${as:-$(basename "$1")}" = claude ] || return 1
   interactive claude "${@:2}" || return 1
   for a in "${@:2}"; do case "$a" in --remote-control|--remote-control=*|--rc|--rc=*) return 1 ;; esac; done
@@ -239,21 +314,24 @@ launch_cmd() {
   fi
   d="$(sj_progress_dir)/presence"; mkdir -p "$d" 2>/dev/null || return 0
   : > "$d/$n.rc"
-  printf 'export CLAUDE_CLIENT_PRESENCE_FILE=%q\n' "$d/$n" >> "$envf"
+  printf 'export SJ_KEEP_PRESENCE_FILE=%q\n' "$d/$n" >> "$envf"
   "$TMUX_BIN" set-hook -g 'client-attached[77]' "run-shell -b \"bash '$SELF' presence '#{session_name}'\"" 2>/dev/null
   "$TMUX_BIN" set-hook -g 'client-detached[77]' "run-shell -b \"bash '$SELF' presence '#{session_name}'\"" 2>/dev/null
   return 0
 }
 
-sj_load_config
+harness() { printf '%s' "${as:-$(basename "$1")}"; }
+inner_as() { [ -n "$as" ] && printf '%s\n' --as "$as"; }
+
 if [ "$detach" = 1 ]; then
-  sj_has "$TMUX_BIN" || { echo "sj-keep: tmux is not installed" >&2; exit 1; }
+  sjk_available || { echo "sj-keep: $(sj_keeper) is not installed" >&2; exit 1; }
   name="$(session_name "$@")"
   envf="$( (umask 077; mktemp "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sj-keep.XXXXXX") )" || exit 1
   export -p > "$envf"
   launch_cmd "$name" "$@"
-  if ! "$TMUX_BIN" new-session -d -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "${CMD[@]}"; then
-    rm -f "$envf"; echo "sj-keep: tmux could not start a session" >&2; exit 1
+  mapfile -t ia < <(inner_as)
+  if ! sjk_start "$name" 0 "$(harness "$@")" -- "$SELF" --inner "$envf" "${ia[@]+"${ia[@]}"}" -- "${CMD[@]}"; then
+    rm -f "$envf"; echo "sj-keep: $(sj_keeper) could not start a session" >&2; exit 1
   fi
   printf '%s\n' "$name"
   exit 0
@@ -264,8 +342,13 @@ on_tty=0
 if [ "${SJ_KEEP_ASSUME_TTY:-0}" = 1 ] || { [ -t 0 ] && [ -t 1 ]; }; then on_tty=1; fi
 verdict="$(decide "$@")"
 # A resume with the agent still running here, detached: offer that session (see the header).
-left=""
-if [ "$offer" = 1 ] && [ "$verdict" = wrap ] && resume_launch "$@"; then left="$(detached_here "$(session_base "$@")")"; fi
+# By id when the launch names one (that conversation, attached elsewhere or not), else by folder.
+left="" exact=""
+if [ "$offer" = 1 ] && [ "$verdict" = wrap ] && resume_launch "$@"; then
+  rs="$(resume_sid "$@")"
+  [ -n "$rs" ] && left="$(bash "$APP/bin/sj.sh" where "$rs" 2>/dev/null | head -n 1)" && [ -n "$left" ] && exact="$rs"
+  [ -n "$left" ] || left="$(detached_here "$(session_base "$@")")"
+fi
 if [ "$explain" = 1 ]; then
   [ -n "$left" ] && echo "offer $(printf '%s\n' "$left" | head -n 1)"
   if [ "$verdict" = wrap ]; then echo "wrap $(session_name "$@")"; else echo "$verdict"; fi
@@ -274,19 +357,20 @@ fi
 if [ -n "$left" ]; then
   first="$(printf '%s\n' "$left" | head -n 1)"
   others="$(printf '%s\n' "$left" | sed 1d | tr '\n' ' ')"
-  echo "scrubjay: '$first' is still running in this folder, detached: most likely the agent you are resuming." >&2
+  if [ -n "$exact" ]; then echo "scrubjay: '$first' is running ${exact:0:8} right now: a second copy would diverge from it." >&2
+  else echo "scrubjay: '$first' is still running in this folder, detached: most likely the agent you are resuming." >&2; fi
   [ -n "$others" ] && echo "scrubjay: also detached here: $others" >&2
   printf 'scrubjay: attach to it instead of starting a second copy? [Y/n] ' >&2
   ans=n; read -r ans || ans=n
   case "$ans" in
-    ''|y|Y|yes|Yes) exec "$TMUX_BIN" attach-session -t "=$first" ;;
+    ''|y|Y|yes|Yes) sjk_attach "$first" ;;
   esac
   echo "scrubjay: starting a new session; '$first' keeps running (sj-keep.sh ls)" >&2
 fi
 
 if [ "$verdict" != wrap ]; then
-  [ "$verdict" = "direct: tmux is not installed" ] &&
-    echo "scrubjay: SCRUBJAY_KEEP is on but tmux is not installed, so this session ends with the terminal ($(sj_install_hint tmux))" >&2
+  [ "$verdict" = "direct: $(sj_keeper) is not installed" ] &&
+    echo "scrubjay: SCRUBJAY_KEEP is on but $(sj_keeper) is not installed, so this session ends with the terminal ($(sj_install_hint "$(sj_keeper)"))" >&2
   exec "$@"
 fi
 
@@ -298,15 +382,16 @@ export -p > "$envf"
 launch_cmd "$name" "$@"
 # Attaching now: present from the start (client-attached does not fire for a new session).
 [ -f "$(sj_progress_dir)/presence/$name.rc" ] && touch "$(sj_progress_dir)/presence/$name"
-"$TMUX_BIN" new-session -s "$name" -c "$PWD" "$SELF" --inner "$envf" -- "${CMD[@]}"
+mapfile -t ia < <(inner_as)
+sjk_start "$name" 1 "$(harness "$@")" -- "$SELF" --inner "$envf" "${ia[@]+"${ia[@]}"}" -- "${CMD[@]}"
 # --inner deletes the file the moment it starts, so a file still here means the agent never ran:
-# tmux itself failed (a dead server, an unusable socket). Never block a launch: run it here.
+# the keeper itself failed (a dead server, an unusable socket). Never block a launch: run it here.
 if [ -f "$envf" ]; then
   rm -f "$envf"
-  echo "scrubjay: tmux could not start a session, so this one ends with the terminal" >&2
+  echo "scrubjay: $(sj_keeper) could not start a session, so this one ends with the terminal" >&2
   exec "$@"
 fi
-if "$TMUX_BIN" has-session -t "=$name" 2>/dev/null; then
-  echo "scrubjay: still running in tmux session '$name'. Reattach with: tmux attach -t $name" >&2
+if sjk_has "$name"; then
+  echo "scrubjay: still running in $(sj_keeper) session '$name'. Reattach with: $(sjk_attach_hint "$name")" >&2
 fi
 exit 0

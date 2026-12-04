@@ -24,7 +24,8 @@
 # It also keeps interactive agents alive past the terminal: with SCRUBJAY_KEEP=ssh (or always) in
 # ~/.config/scrubjay/config, an interactive `claude`, `opencode` or `codex` launched outside tmux
 # runs inside a named tmux session (bin/sj-keep.sh), so closing the SSH connection detaches it
-# instead of killing it mid-turn. Inside tmux, or with no terminal, nothing extra runs at all.
+# instead of killing it mid-turn (SCRUBJAY_KEEPER=hc: an hc terminal, also from inside tmux). Inside
+# the keeper already, or with no terminal, nothing extra runs at all.
 
 # And `sj`, the front door to every session on every machine: `sj ls`, `sj attach <name|sid8>`, `sj
 # resume <sid8>` (bin/sj.sh). Only when nothing else answers to `sj` already: a command, alias or
@@ -37,9 +38,14 @@ sjsh_is_sid() {  # sjsh_is_sid <arg> — 0 when it looks like a session id or an
   [ "${#1}" -ge 8 ] && [ "${#1}" -le 36 ]
 }
 
+# Which keeper holds kept agents, read once when this file is sourced: with hc, tmux is only where the
+# person looks, so a launch inside tmux still goes to hc. One grep, no sourcing of the config here.
+SJSH_KEEPER="$(sed -n 's/.*SCRUBJAY_KEEPER:*=\([a-z]*\).*/\1/p' "$HOME/.config/scrubjay/config" 2>/dev/null | tail -n 1)"
+
 # sjsh_keep [sj-keep flags] -- <cmd> [args…] — run it, through bin/sj-keep.sh when that could matter
 sjsh_keep() {
-  if [ -z "${TMUX:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+  if [ -z "${HC_TERMINAL_ID:-}" ] && { [ -z "${TMUX:-}" ] || [ "${SCRUBJAY_KEEPER:-$SJSH_KEEPER}" = hc ]; } &&
+     [ -t 0 ] && [ -t 1 ]; then
     bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj-keep.sh" "$@"; return
   fi
   while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done

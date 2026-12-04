@@ -29,6 +29,7 @@ case "$1" in
     i=0
     while read -r n; do
       i=$((i + 1)); st=detached; grep -qx "$n" "$SANDBOX/tmux.attached" 2>/dev/null && st=attached
+      case "$3" in *'session_attached,1,0'*) [ "$st" = attached ] && st=1 || st=0 ;; esac
       p="$(awk -F '\t' -v n="$n" '$1 == n {print $2}' "$SANDBOX/tmux.paths" 2>/dev/null)"; p="${p:-/w}"
       case "$3" in
         *session_created*) printf '%s\t%s\t%s\t%s\n' "$i" "$n" "$st" "$p" ;;
