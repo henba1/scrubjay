@@ -61,6 +61,11 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   for the human (where the copy runs, how to attach), `additionalContext` telling the model to raise
   it first. Silent otherwise; its own hook because a hook's stdout is JSON only when all of it is.
   Registered by `bin/claude-sync.sh`. Tests: `tests/test_dupe_guard.sh`.
+- `bin/keepers/<keeper>.sh` — **the keeper seam**: where a kept agent lives, and how sj finds, attaches
+  to, reads and closes it (`sjk_*`; contract in `bin/keepers/README.md`). `SCRUBJAY_KEEPER` picks one
+  (default `tmux`, whose agents `bin/sj-keep.sh` starts). `bin/sj.sh`, `bin/sj-reap.sh`,
+  `bin/sj-notify.sh` and `hooks/dupe-guard.sh` go through it; the tmux status bar and popup picker stay
+  tmux's own interface. Tests: `tests/test_keeper.sh`.
 - `bin/sj-reap.sh` — the other half of keeping agents: stray ones (detached and idle 24 h, a duplicate
   copy of one conversation quiet 30 min, or idle 12 h under memory pressure) get their screen saved as
   `<sid>/reaped-*.txt` beside the transcript and are published, then stopped. A detached pane whose
@@ -95,7 +100,7 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   last reply. Sent detached with curl (wget as fallback), deduped per session and kind for 10 min.
   The topic is a capability: it lives only in the user's config, travels in the request body, and is
   never printed (sj-doctor masks it; it posts a test push only with `--push`). `sj-notify.sh test-push`
-  sends one. Which tmux pane an agent is in, and whether it is attached, is `sj_tmux_pane_of` in
+  sends one. Which place an agent runs in, and whether it is attached, is `sj_keeper_place_of` in
   `bin/lib.sh`, shared with `bin/sj-reap.sh`. Tests: `tests/test_notify.sh`, `tests/test_push.sh`.
 - `bin/sj-job.sh` — jobs: agents started on a schedule (`sj job`, `/sjjob`). Specs are
   `<data>/jobs/<name>.toml`, read by `bin/sj-job.py` (TOML → JSON, and the run record from the

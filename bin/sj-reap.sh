@@ -44,6 +44,7 @@ set -uo pipefail
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$APP/bin/lib.sh"
 sj_load_config
+sj_load_keeper || exit 1
 
 MODE="${SCRUBJAY_REAP:-on}"
 WARN="${SCRUBJAY_REAP_WARN:-43200}"
@@ -53,7 +54,6 @@ MEM_MIN="${SCRUBJAY_REAP_MEM_MIN:-15}"
 SWAP_MAX="${SCRUBJAY_REAP_SWAP_MAX:-70}"
 TERM_WAIT="${SCRUBJAY_REAP_TERM_WAIT:-30}"
 EMPTY_AFTER="${SCRUBJAY_REAP_EMPTY_AFTER:-3600}"
-TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"            # tests point these at stubs
 MEMINFO="${SJ_REAP_MEMINFO:-/proc/meminfo}"
 CRONTAB="${SJ_REAP_CRONTAB:-crontab}"
 TASKS_ROOT="${SJ_REAP_TASKS_ROOT:-${TMPDIR:-/tmp}/claude-$(id -u)}"
@@ -121,7 +121,7 @@ started() { ps -o etimes= -p "$1" 2>/dev/null | tr -d ' ' || true; }   # seconds
 # one copy of a conversation from another (they share the transcript).
 rows() {
   local p h sid pid state epoch cwd line session pane attached t sdir last act rec
-  p="$(sj_tmux_panes)"
+  p="$(sjk_places)"
   for h in $(sj_harnesses); do
     [ "$h" = claude ] || continue   # the only adapter whose registry lists processes, for now
     ( sj_load_adapter "$h" 2>/dev/null || exit 0
@@ -129,7 +129,7 @@ rows() {
       sjh_live_sessions 2>/dev/null | while IFS="$TAB" read -r sid pid state epoch cwd; do
         kill -0 "$pid" 2>/dev/null || continue
         session="" pane="" attached=0
-        if line="$(sj_tmux_pane_of "$pid" "$p")"; then
+        if line="$(sj_keeper_place_of "$pid" "$p")"; then
           IFS="$TAB" read -r _ pane session attached <<<"$line"
           [ "$attached" -gt 0 ] 2>/dev/null && attached=1 || attached=0
         fi
@@ -199,7 +199,7 @@ still_reapable() {
   local reg
   reg="$(sjh_config_dir 2>/dev/null)/sessions/$1.json"
   [ -f "$reg" ] && [ "$(jq -r '.status // "idle"' "$reg" 2>/dev/null)" = idle ] || return 1
-  [ "$("$TMUX_BIN" display-message -p -t "$2" '#{session_attached}' 2>/dev/null || echo 0)" = 0 ]
+  [ "$(sjk_attached "$2")" = 0 ]
 }
 
 reap() {  # reap <sid> <pid> <session> <pane> <cwd> <transcript> <reason> <idle>
@@ -213,7 +213,7 @@ reap() {  # reap <sid> <pid> <session> <pane> <cwd> <transcript> <reason> <idle>
     cap="$sdir/reaped-$(date -u +%Y%m%dT%H%M%SZ).txt"
     { printf 'scrubjay sj-reap: host %s, pid %s, tmux %s, idle %s, %s\n' "$(sj_host)" "$pid" "$session" "$(age "$idle")" "$reason"
       printf 'resume: cd %s && claude --resume %s\n\n' "$cwd" "$sid"
-      "$TMUX_BIN" capture-pane -p -J -S -10000 -t "$pane" 2>/dev/null; } > "$cap"
+      sjk_capture "$pane" all; } > "$cap"
     # (2) published as /sjlog would, so the row, the relay and memory are final
     if [ -n "${SJ_REAP_PUBLISH:-}" ]; then "$SJ_REAP_PUBLISH" "$sid" "$cwd" "$t"
     else
@@ -225,37 +225,21 @@ reap() {  # reap <sid> <pid> <session> <pane> <cwd> <transcript> <reason> <idle>
   kill -TERM "$pid" 2>/dev/null
   for _ in $(seq 1 "$TERM_WAIT"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
-  "$TMUX_BIN" kill-pane -t "$pane" 2>/dev/null
+  sjk_close "$pane"
   # (4) say so, with the way back
   tell "reaped $sid pid $pid ($session, $reason) — resume: cd $cwd && claude --resume $sid${cap:+ — screen: $cap}"
 }
 
-# empties — TSV <pane_id> <session> <idle> <exit line>: detached sj-* panes where sj-keep outlived its
-# agent (the pane's process has no children left), oldest first
-empties() {
-  sj_has "$TMUX_BIN" || return 0
-  local ppid pane session att start act kids line
-  "$TMUX_BIN" list-panes -a -F "#{pane_pid}${TAB}#{pane_id}${TAB}#{session_name}${TAB}#{session_attached}${TAB}#{window_activity}${TAB}#{pane_start_command}" 2>/dev/null |
-    while IFS="$TAB" read -r ppid pane session att act start; do
-      case "$session" in sj-*) ;; *) continue ;; esac
-      case "$start" in *sj-keep.sh*--inner*) ;; *) continue ;; esac
-      [ "${att:-0}" = 0 ] || continue
-      kids="$(ps -eo ppid= 2>/dev/null | awk -v p="$ppid" '$1 == p' | wc -l | tr -d ' ')"
-      [ "$kids" = 0 ] || continue
-      line="$("$TMUX_BIN" capture-pane -p -t "$pane" 2>/dev/null | grep -F '[scrubjay]' | tail -n 1)"
-      [ -n "$line" ] || continue        # still starting, or not sj-keep's own wait
-      line="${line%% Press Enter*}"
-      printf '%s\t%s\t%s\t%s\n' "$pane" "$session" "$((NOW - ${act:-NOW}))" "$line"
-    done | sort -t "$TAB" -k3,3nr
-}
+# empties — TSV <place> <group> <idle> <exit line>: detached places whose agent already exited, oldest first
+empties() { sjk_strays "$NOW"; }
 
 close_empty() {  # close_empty <pane> <session> <idle> <exit line>
   local d cap
   d="$RUN/reaped"; mkdir -p "$d" 2>/dev/null
   cap="$d/$2-$(date -u +%Y%m%dT%H%M%SZ).txt"
   { printf 'scrubjay sj-reap: host %s, tmux %s, agent gone, no output for %s\n\n' "$(sj_host)" "$2" "$(age "$3")"
-    "$TMUX_BIN" capture-pane -p -J -S -10000 -t "$1" 2>/dev/null; } > "$cap"
-  "$TMUX_BIN" kill-pane -t "$1" 2>/dev/null
+    sjk_capture "$1" all; } > "$cap"
+  sjk_close "$1"
   log "closed empty $2 (${4#\[scrubjay\] }) — screen: $cap"
 }
 
@@ -291,7 +275,7 @@ run() {  # run [--dry-run]
         fi ;;
       warn)
         if [ "$dry" = 1 ]; then echo "would warn $sid pid $pid ($session, $reason)"
-        else warn_once "$sid" "$pid" "stray $sid pid $pid ($session, $reason) — attach: tmux attach -t $session"; fi ;;
+        else warn_once "$sid" "$pid" "stray $sid pid $pid ($session, $reason) — attach: $(sjk_attach_hint "$session")"; fi ;;
     esac
   done <<<"$all"
   local epane esession eidle eline
