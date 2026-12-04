@@ -1412,6 +1412,10 @@ editing needed:</p>
 <td>run interactive agents inside tmux when launched over SSH, so closing the terminal doesn't kill them (<code>always</code>: whenever outside tmux; default <code>off</code>). See <a href="../keep-alive/">Keeping agents alive</a></td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_KEEPER=tmux</code></td>
+<td>what keeps those agents (<code>bin/keepers/&lt;name&gt;.sh</code>); <code>tmux</code> is the only keeper so far</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_SSH_HOSTS="&lt;host&gt;=&lt;alias&gt; …"</code></td>
 <td>the SSH alias <code>sj attach</code> / <code>sj resume</code> use to reach a host whose scrubjay name is not itself an alias in <code>~/.ssh/config</code></td>
 </tr>
