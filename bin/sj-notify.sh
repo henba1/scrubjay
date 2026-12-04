@@ -162,7 +162,7 @@ push() {  # push <sid> <state> <pid|-> <cwd|-> <turn-seconds>
         min dir lts now title body proj how short rc term
   push_on || return 0
   quiet_now && return 0
-  sj_load_keeper 2>/dev/null || return 0
+  sj_load_keeper 2>/dev/null
   mode="${SCRUBJAY_PUSH:-detached}"
   [ "$pid" = - ] && pid=""; [ "$cwd" = - ] && cwd=""
   case "$sid" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac

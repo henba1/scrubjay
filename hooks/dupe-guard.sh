@@ -25,7 +25,7 @@ input="$(cat 2>/dev/null)" || input=""
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)" || exit 0
 . "$APP/bin/lib.sh" 2>/dev/null || exit 0
 sj_load_config 2>/dev/null
-sj_load_keeper 2>/dev/null || exit 0
+sj_load_keeper 2>/dev/null
 command -v jq >/dev/null 2>&1 || exit 0
 sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)"
 [ -n "$sid" ] || exit 0

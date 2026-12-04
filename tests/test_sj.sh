@@ -154,7 +154,8 @@ echo otherhost > "$SANDBOX/ssh.aliases"; echo sj-claude-proj-2 > "$SANDBOX/ssh.w
 bash "$SJ" attach dddd0004 >/dev/null 2>&1
 assert_contains "elsewhere: asks that host which tmux session" "$(calls ssh | head -n 1)" "BatchMode=yes"
 assert_contains "via its own sj where" "$(calls ssh | head -n 1)" "bin/sj.sh\" where $D"
-assert_eq "then attaches over ssh" "-t otherhost tmux attach-session -t =sj-claude-proj-2" "$(calls ssh | sed -n 2p)"
+assert_contains "then attaches over ssh, through that host's own sj" "$(calls ssh | sed -n 2p)" "-t otherhost bash"
+assert_contains "naming the session, no =-word for zsh to expand" "$(calls ssh | sed -n 2p)" "bin/sj.sh\" attach sj-claude-proj-2"
 rm -f "$SANDBOX/ssh."*
 SCRUBJAY_SSH_HOSTS="nas=x otherhost=other-lan" bash "$SJ" attach dddd0004 >/dev/null 2>&1
 assert_contains "SCRUBJAY_SSH_HOSTS names the alias" "$(calls ssh)" "other-lan"
@@ -193,7 +194,7 @@ assert_contains "or to hand off anyway" "$out" "sj resume --force dddd0004"
 assert_eq "without a terminal: exit 3, nothing started" "3:" "$rc:$(calls claude)"
 echo otherhost > "$SANDBOX/ssh.aliases"; echo sj-claude-proj > "$SANDBOX/ssh.where"
 echo a | SJ_ASSUME_TTY=1 bash "$SJ" resume dddd0004 >/dev/null 2>&1
-assert_contains "a: attaches there" "$(calls ssh)" "-t otherhost tmux attach-session -t =sj-claude-proj"
+assert_contains "a: attaches there" "$(calls ssh)" "bin/sj.sh\" attach sj-claude-proj"
 echo h | SJ_ASSUME_TTY=1 bash "$SJ" resume dddd0004 >/dev/null 2>&1
 assert_eq "h: hands it off (here: its transcript)" "$work|--resume $D" "$(calls claude)"
 rm -f "$SANDBOX/claude.calls"

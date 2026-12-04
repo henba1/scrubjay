@@ -17,6 +17,9 @@ assert_eq "SCRUBJAY_KEEPER picks it" "other" "$(SCRUBJAY_KEEPER=other sj_keeper)
 out="$(SCRUBJAY_KEEPER=nosuch bash -c '. "$1/bin/lib.sh"; sj_load_keeper' _ "$APP" 2>&1)"; rc=$?
 assert_eq "an unknown keeper fails" "1" "$rc"
 assert_contains "and names itself" "$out" "unknown keeper 'nosuch'"
+out="$(SCRUBJAY_KEEPER=nosuch bash -c '. "$1/bin/lib.sh"; sj_load_keeper 2>/dev/null
+  printf "%s|%s|" "$(sjk_places)" "$(sjk_attached %1)"; sjk_has x || echo none' _ "$APP")"
+assert_eq "it keeps nothing instead: no places, nobody attached, no group" "|0|none" "$out"
 
 section "every keeper keeps the contract"
 fns="$(sed -n 's/^| `\(sjk_[a-z_]*\).*/\1/p' "$APP/bin/keepers/README.md" | sort -u)"
@@ -50,7 +53,6 @@ kill "$child" "$shell" 2>/dev/null; wait 2>/dev/null
 
 section "tmux words"
 assert_eq "attach hint" "tmux attach -t sj-claude-w" "$(sjk_attach_hint sj-claude-w)"
-assert_eq "remote attach" "tmux attach-session -t =sj-claude-w" "$(sjk_remote_attach sj-claude-w)"
 assert_eq "a place that is gone: nobody attached" "0" "$(SJ_KEEP_TMUX=false sjk_attached %99)"
 
 finish

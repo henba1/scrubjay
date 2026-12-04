@@ -35,10 +35,6 @@ sjk_attach_hint() {  # sjk_attach_hint <group> — the command a person types to
   printf 'tmux attach -t %s' "$1"
 }
 
-sjk_remote_attach() {  # sjk_remote_attach <group> — the words that attach on another host (over ssh -t)
-  printf 'tmux attach-session -t =%s' "$1"
-}
-
 sjk_capture() {  # sjk_capture <place> [all] — its screen; with "all", the scrollback too, lines joined
   if [ "${2:-}" = all ]; then "$(sjk_bin)" capture-pane -p -J -S -10000 -t "$1" 2>/dev/null
   else "$(sjk_bin)" capture-pane -p -t "$1" 2>/dev/null; fi
@@ -52,7 +48,7 @@ sjk_close() {  # sjk_close <place> — close it, whatever still runs there
 # outlived its agent (the pane's process has no children left), oldest first.
 sjk_strays() {
   sjk_available || return 0
-  local now="$1" tab ppid pane session att start act kids line
+  local now="${1:-$(date +%s)}" tab ppid pane session att start act kids line
   tab="$(printf '\t')"
   "$(sjk_bin)" list-panes -a -F "#{pane_pid}${tab}#{pane_id}${tab}#{session_name}${tab}#{session_attached}${tab}#{window_activity}${tab}#{pane_start_command}" 2>/dev/null |
     while IFS="$tab" read -r ppid pane session att act start; do

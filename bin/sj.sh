@@ -58,7 +58,7 @@ set -uo pipefail
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$APP/bin/lib.sh"
 sj_load_config
-sj_load_keeper || exit 1
+sj_load_keeper 2>/dev/null
 
 TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"              # tests point these at stubs
 SSH_BIN="${SJ_SSH:-ssh}"
@@ -321,10 +321,11 @@ remote_attach() {  # remote_attach <host> <sid> — never returns on success
     echo "    $SSH_BIN -t $alias    then    sj ls"
     return 1
   fi
-  local -a there
-  read -r -a there <<<"$(sjk_remote_attach "$name")"
-  say "attaching over ssh: $SSH_BIN -t $alias ${there[*]}"
-  exec "$SSH_BIN" -t "$alias" "${there[@]}"
+  # That host's own sj attaches, with its own keeper. The name passed is_id, so it needs no quoting,
+  # and no word starts with "=", which zsh (the login shell running it) would expand to a path.
+  say "attaching over ssh: $SSH_BIN -t $alias sj attach $name"
+  # shellcheck disable=SC2016  # expands on the remote host
+  exec "$SSH_BIN" -t "$alias" 'bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" attach '"$name"
 }
 
 # launch <cmd…> — run an agent the way the shell integration would: through sj-keep (so it lands in
