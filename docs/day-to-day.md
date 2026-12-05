@@ -119,16 +119,31 @@ a while (about 60 s after a turn), and with both on you'd get a second bell late
 ### Push to your phone
 
 A bell reaches nobody when you've walked away from an agent running detached in tmux. With an
-[ntfy](https://ntfy.sh) server of your own, scrubjay also pushes to your phone. Put this in
-`~/.config/scrubjay/config`:
+[ntfy](https://ntfy.sh) server of your own, scrubjay also pushes to your phone. Onboarding asks for
+it; to turn it on later, give it the server's URL:
+
+```sh
+bash ~/.claude/hooks/../bin/sj-notify.sh setup http://192.168.1.10:8080
+```
+
+That writes the URL and a random topic into `~/.config/scrubjay/config`, checks that the server
+answers, and prints the phone's steps. It never prints the topic: read it in a terminal of your own
+with `grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`. Running it again keeps the topic, so it
+also changes the URL. To choose the topic yourself, set `SCRUBJAY_NTFY_TOPIC` when you run it. The
+lines it writes, if you'd rather edit them by hand:
 
 ```sh
 : "${SCRUBJAY_NTFY_URL:=http://192.168.1.10:8080}"
 : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"
-: "${SCRUBJAY_NTFY_TOKEN:=<an access token, if your server wants one>}"   # optional
+: "${SCRUBJAY_NTFY_TOKEN:=<an access token, if your server wants one>}"   # optional, by hand only
 ```
 
-Then subscribe to the same topic in the ntfy app on your phone. A push goes out when:
+Then subscribe to the same topic in the ntfy app on your phone: **+**, the topic, **Use another
+server**, the URL. **On an iPhone**, a server of your own needs `upstream-base-url: "https://ntfy.sh"`
+in its `server.yml`: iOS wakes the app only through Apple's push service, which ntfy.sh relays to
+(it carries a message ID, not the message). Without it, a push shows up only once you open the app.
+
+A push goes out when:
 
 - **An agent stops at a permission prompt** (priority high).
 - **A turn ends after at least `SCRUBJAY_PUSH_MIN_TURN` seconds of work** (default 300). The push
@@ -141,6 +156,46 @@ wherever the agent runs, or `off` to stop pushing. Each push names the host, the
 the short session id and the command to get back to it (`tmux attach -t <session>`). A session gets
 one push per change, and a second push of the same kind within 10 minutes is dropped. The push is
 sent in the background with a short timeout, so a slow or missing server never holds up the agent.
+
+#### Tap to get back in
+
+A tap on a push opens the session it's about:
+
+- **A Claude session with Remote Control** opens in the Claude app (or claude.ai/code), where you can
+  read it, answer its permission prompt and type your next instruction. Turn it on for every Claude
+  session kept in tmux with `SCRUBJAY_CLAUDE_RC=on` ([Keeping agents alive](keep-alive.md#remote-control-for-claude)).
+- **Anything else** opens your phone's SSH app at this host, if you set the link for it:
+  `SCRUBJAY_PUSH_SSH_URL=ssh://you@10.0.0.5:22`. Run the push's `attach:` line there. A Claude push
+  carries the SSH link as a **Terminal** button, too.
+
+Once you're logged in, you don't have to type or copy the `attach:` line: at an SSH login, scrubjay
+asks right away when a push went out in the last 30 minutes for an agent that is still waiting and
+nobody is attached to:
+
+```text
+scrubjay: rc-test · f30ad503 is waiting for a permission (push 13:52)
+attach? [Y/n]
+```
+
+Enter takes you in. Several waiting agents get a numbered list, newest push first. It asks once per
+login, only in an interactive shell outside tmux, so scripts, `scp` and the like never see it.
+`SCRUBJAY_LOGIN_OFFER=off` turns it off; `SCRUBJAY_LOGIN_OFFER_WINDOW` (seconds, default 1800) sets
+how recent the push must be. `sj offer` asks the same question any time.
+
+Each host sets its own link, since a push should open the host it came from. Whether your SSH app
+opens `ssh://` links is the app's business: check with `sj-notify.sh test-push`, which taps through
+to the link.
+
+The Claude link comes from a field Claude Code keeps in its live-session registry
+(`bridgeSessionId`) but doesn't document. If a release renames it, the tap falls back to the SSH
+link until scrubjay catches up.
+
+#### Quiet hours
+
+`SCRUBJAY_QUIET_HOURS=22:00-07:00` (local time) keeps the bell and the push silent in that window.
+A window may wrap midnight, and `22-7` works too. What happens in it is dropped, not held for the
+morning. `test` and `test-push` ring regardless. Claude's own Remote Control pushes are Claude's:
+the Claude app's notification settings, or your phone's Focus, cover those.
 
 **The topic is a password.** Anyone who knows it can read your pushes and send you their own. Pick a
 long random one, keep it in your config only, and use an access token if your server supports

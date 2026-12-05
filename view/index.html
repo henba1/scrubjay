@@ -326,6 +326,7 @@ a.cloud:hover { text-decoration: underline; }
   <select id="project"><option value="">all projects</option></select>
   <select id="host"><option value="">all hosts</option></select>
   <select id="harness"><option value="">all agents</option></select>
+  <select id="job" title="sessions a scheduled job started" hidden><option value="">all sessions</option><option value="*">job runs only</option></select>
   <select id="since">
     <option value="7">last 7 days</option><option value="30" selected>last 30 days</option>
     <option value="90">last 90 days</option><option value="0">everything</option>
@@ -337,6 +338,7 @@ a.cloud:hover { text-decoration: underline; }
   <label title="sessions that recorded nothing: size 0, no topic"><input id="empty-too" type="checkbox"> show empty</label>
   <span id="count"></span>
   <select id="theme" title="colours"><option value="">System colours</option><option value="light">Light</option><option value="dark">Dark</option><option value="nord">Nord</option><option value="solarized-light">Solarized light</option><option value="solarized-dark">Solarized dark</option><option value="gruvbox">Gruvbox</option><option value="contrast">High contrast</option><option value="colourblind">Colour-blind safe</option></select>
+  <button id="jobs" title="scheduled agent runs (sj job)">Jobs</button>
   <button id="loose" title="work that started and shows no sign of finishing">Loose ends</button>
   <button id="stop" title="Shut the viewer down; /sjview starts it again">Stop viewer</button>
 </header>
@@ -467,11 +469,12 @@ $("theme").oninput = (e) => {
   try { if (t) localStorage.setItem("sj-theme", t); else localStorage.removeItem("sj-theme"); } catch {}
 };
 
-function fillSelect(id, values) {
+function fillSelect(id, values, fixed = 1) {  // fixed: how many leading options stay
   const el = $(id), keep = el.value;
-  el.length = 1;
+  const kept = [...el.options].slice(0, fixed).map((o) => o.value);
+  el.length = fixed;
   for (const v of values) el.add(new Option(v, v));
-  el.value = values.includes(keep) ? keep : "";
+  el.value = values.includes(keep) || kept.includes(keep) ? keep : "";
 }
 
 let first = true, lastSig = "";
@@ -493,6 +496,9 @@ async function load() {
   fillSelect("project", uniq("line"));
   fillSelect("host", uniq("host"));
   fillSelect("harness", uniq("harness"));
+  const jobs = uniq("job");
+  $("job").hidden = !jobs.length;
+  fillSelect("job", jobs, 2);
   draw();
   countLive();
   // Open on the newest day: the right end of the timeline, at actual size.
@@ -503,7 +509,7 @@ async function load() {
 
 function visible() {
   const q = $("q").value.trim().toLowerCase(), p = $("project").value, h = $("host").value,
-    a = $("harness").value, days = Number($("since").value), all = $("empty-too").checked, want = $("status").value;
+    a = $("harness").value, jb = $("job").value, days = Number($("since").value), all = $("empty-too").checked, want = $("status").value;
   const cut = days ? new Date(Date.now() - days * 864e5).toISOString().slice(0, 10) : "";
   const hitArt = new Set();
   if (q) for (const e of G.edges) if (e.kind === "artefact") {
@@ -511,8 +517,9 @@ function visible() {
   }
   // A status filter looks past the date and "empty" filters: a live session is never hidden by its age.
   return G.nodes.filter((n) => (!want || hasStatus(n.sid, want)) && (want || all || n.size !== "0" || n.topic) && (!p || n.line === p) && (!h || n.host === h) && (!a || n.harness === a)
+    && (!jb || (jb === "*" ? !!n.job : n.job === jb))
     && (want || !cut || n.date >= cut)
-    && (!q || hitArt.has(n.sid) || [n.topic, n.cwd, n.sid, n.host, n.model].join(" ").toLowerCase().includes(q)));
+    && (!q || hitArt.has(n.sid) || [n.topic, n.cwd, n.sid, n.host, n.model, n.job].join(" ").toLowerCase().includes(q)));
 }
 
 // The layout of the last draw: where every visible card and pill sits on the canvas. Cards are
@@ -635,7 +642,7 @@ function draw() {
     return { d: `M${x1},${y1} C${x1 + 40},${y1} ${r + 40},${y2} ${r},${y2}`, x: Math.max(x1, r) + 34, y: (y1 + y2) / 2 - 4, anchor: "start" };
   };
   for (const e of G.edges) {
-    if (e.kind !== "fork" && e.kind !== "carry" && e.kind !== "ref") continue;
+    if (e.kind !== "fork" && e.kind !== "carry" && e.kind !== "ref" && e.kind !== "run") continue;
     const a = pos.get(e.from), b = pos.get(e.to);
     if (!a || !b) continue;
     const ends = `data-from="${esc(e.from)}" data-to="${esc(e.to)}"`;
@@ -647,8 +654,8 @@ function draw() {
       html += `<g class="le" ${ends}><path class="fork" d="M${x},${a.y + CARD_H} V${b.y + CARD_H / 2} H${b.x}" fill="none" stroke-width="2" marker-end="url(#arrow)"/></g>`;
     } else {
       const r = route(a, b), fork = e.kind === "fork";
-      const label = fork ? "fork" : `→ ${bySid.get(e.to)?.harness || ""}`;
-      html += `<g class="le" ${ends}><path class="${e.kind}" d="${r.d}" fill="none" stroke-width="2" marker-end="url(#arrow${fork ? "" : "-c"})"/>` +
+      const label = fork ? "fork" : e.kind === "run" ? e.label : `→ ${bySid.get(e.to)?.harness || ""}`;
+      html += `<g class="le" ${ends}><path class="${e.kind === "run" ? "carry" : e.kind}" d="${r.d}" fill="none" stroke-width="2" marker-end="url(#arrow${fork ? "" : "-c"})"/>` +
         `<text class="${fork ? "edge-label" : "carry-label"}" x="${r.x}" y="${r.y}" text-anchor="${r.anchor}">${esc(label)}</text></g>`;
     }
   }
@@ -885,7 +892,7 @@ function focus(f) {
 // Everyone a session is related to, by how: its lineage all the way along, and who it names or is
 // named by. A shared artefact is not kinship; its lines already show that.
 function relatives(sid) {
-  const out = new Map(), said = { fork: ["fork", "forked from"], carry: ["carried on", "carried from"] };
+  const out = new Map(), said = { fork: ["fork", "forked from"], carry: ["carried on", "carried from"], run: ["next in the run", "earlier in the run"] };
   const walk = (s) => {
     for (const e of G.edges) {
       if (!said[e.kind] || (e.from !== s && e.to !== s)) continue;
@@ -1048,6 +1055,35 @@ async function openLoose() {
 }
 $("loose").onclick = openLoose;
 
+// Scheduled jobs (bin/sj-job.sh): each job, its next run, and its last runs with what they did. A run's
+// sessions open like any other; a failed or timed-out run is a warning, with its reason.
+async function openJobs() {
+  history.replaceState(null, "", location.search);
+  $("detail").classList.add("open");
+  select(null);
+  $("dbody").innerHTML = '<h2>Jobs</h2><p class="note">reading the run records…</p>';
+  const d = await api("/api/jobs");
+  const bad = (st) => st === "failed" || st === "timeout";
+  const took = (x) => { const s = (Date.parse(x.end) - Date.parse(x.start)) / 1000; return isFinite(s) ? `${Math.floor(s / 60)}m${Math.round(s % 60)}s` : ""; };
+  const run = (x) => `<li><b class="${bad(x.status) ? "warn" : ""}">${esc(x.status || "?")}</b> ${esc((x.start || "").replace("T", " ").replace("Z", ""))}` +
+    ` <span class="note">· ${esc(took(x))} · ${esc(x.trigger || "")}${x.cost_usd ? ` · $${esc(x.cost_usd)}` : ""}</span>` +
+    (x.sessions || []).map((s) => ` <a class="sid" data-sid="${esc(s)}">${esc(s.slice(0, 8))}</a>`).join("") +
+    (x.reason ? `<div class="${bad(x.status) ? "warn" : "note"}">${esc(x.reason)}</div>` : "") +
+    (x.result ? `<div class="note">${esc(x.result.length > 240 ? x.result.slice(0, 240) + "…" : x.result)}</div>` : "") +
+    (x.denied?.length ? `<div class="warn" title="tool calls the job's profile denied: allow them there if the job needs them">denied: ${esc([...new Set(x.denied.map((y) => y.tool + (y.input?.command ? " " + y.input.command : "")))].join(", "))}</div>` : "") + "</li>";
+  $("dbody").innerHTML = `<h2>Jobs</h2><p class="note">Agents that start on their own: <code>sj job</code>, specs in the data repo's <code>jobs/</code>.</p>` +
+    (d.jobs.length ? d.jobs.map((j) => `<h3>${esc(j.name)}</h3>` +
+      (j.spec ? kv([["runs on", esc(j.spec.host) + (j.spec.host === d.host ? ' <span class="note">(this machine)</span>' : "")],
+        ["when", esc(j.spec.when) + (j.spec.enabled === false ? ' <span class="warn">disabled</span>' : "")],
+        ["next", esc(j.next || "")], ["folder", esc(j.spec.cwd)], ["prompt", `<code>${esc(j.spec.prompt)}</code>`],
+        ["model", esc([j.spec.model, j.spec.effort].filter(Boolean).join(" · "))]]) : "") +
+      (j.errors.length ? `<p class="warn">${j.errors.map(esc).join("<br>")}</p>` : "") +
+      (j.runs.length ? `<ul class="alist">${j.runs.map(run).join("")}</ul>` : '<p class="note">No runs yet.</p>')).join("")
+      : `<p class="note">No jobs. Put a spec in the data repo's <code>jobs/</code> (docs: Jobs).</p>`);
+  wire($("dbody"));
+}
+$("jobs").onclick = openJobs;
+
 // What one session did to one artefact, most telling first: PRs, issues and releases as their own
 // lines; commits, pushes, branches and files folded beneath.
 function milestones(s, a, titles) {
@@ -1167,7 +1203,7 @@ document.addEventListener("keydown", (e) => {
   if ($("reader").classList.contains("open")) $("reader").classList.remove("open");
   else closePanel();
 });
-for (const id of ["project", "host", "harness", "since", "arts", "empty-too"]) $(id).addEventListener("input", draw);  // status: below, with the note
+for (const id of ["project", "host", "harness", "job", "since", "arts", "empty-too"]) $(id).addEventListener("input", draw);  // status: below, with the note
 $("status").addEventListener("input", () => { delete $("count").dataset.note; draw(); try { localStorage.setItem("sj-status", $("status").value || "any"); } catch {} });
 let typing = 0; // the search redraws once typing pauses, not on every key
 $("q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(draw, 140); });
@@ -1494,7 +1530,7 @@ function tlPaint() {
   const hot = TL.hover || selected?.sid || "";
   const anchor = (sid, end) => { const n = bySid.get(sid), r = TL.where.get(sid); if (!n || !r) return null; return { x: tlX(end ? endOf(n) : startOf(n)), y: tlY(r.y) + TL_PAD + (r.sub.get(sid) || 0) * TL_SUB + (TL_SUB - 4) / 2 }; };
   for (const e of G.edges) {
-    if (e.kind !== "fork" && e.kind !== "carry" && e.kind !== "ref") continue;
+    if (e.kind !== "fork" && e.kind !== "carry" && e.kind !== "ref" && e.kind !== "run") continue;
     if (e.kind === "ref" && e.from !== hot && e.to !== hot) continue;
     const a = anchor(e.from, true), b = anchor(e.to, false);
     if (!a || !b) continue;
@@ -1765,6 +1801,7 @@ load().then(async () => {
     if (n.line !== $("project").value) $("project").value = "";
     if (n.host !== $("host").value) $("host").value = "";
     if (n.harness !== $("harness").value) $("harness").value = "";
+    $("job").value = "";
     if (n.size === "0" && !n.topic) $("empty-too").checked = true;
   }
   if (sid) { ARRIVE = sid; setTimeout(() => { ARRIVE = ""; cardEl.get(sid)?.classList.remove("arrive"); }, 3000); }

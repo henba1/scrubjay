@@ -29,6 +29,7 @@ case "$1" in
     i=0
     while read -r n; do
       i=$((i + 1)); st=detached; grep -qx "$n" "$SANDBOX/tmux.attached" 2>/dev/null && st=attached
+      case "$3" in *'session_attached,1,0'*) [ "$st" = attached ] && st=1 || st=0 ;; esac
       p="$(awk -F '\t' -v n="$n" '$1 == n {print $2}' "$SANDBOX/tmux.paths" 2>/dev/null)"; p="${p:-/w}"
       case "$3" in
         *session_created*) printf '%s\t%s\t%s\t%s\n' "$i" "$n" "$st" "$p" ;;
@@ -234,6 +235,70 @@ assert_contains "with the command that installs it" "$out" "fix: "
 assert_eq "and a non-zero exit" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
 assert_contains "a bad value is a failure" "$(SCRUBJAY_KEEP=yes d)" "is not off, ssh or always"
 # the hint names whichever package manager is here; with none it still says what to install
+section "a kept session is an agent of its own, not the caller's child"
+cat > "$SANDBOX/stubbin/envagent" <<'EOF'
+#!/usr/bin/env bash
+env | cut -d= -f1 | grep -E '^(CLAUDE|ANTHROPIC|KEEPME)' | sort | tr '\n' ' ' > "$SANDBOX/env.seen"
+EOF
+chmod +x "$SANDBOX/stubbin/envagent"; : > "$SANDBOX/tmux.sessions"
+ex CLAUDECODE=1 CLAUDE_PID=42 CLAUDE_EFFORT=high CLAUDE_CODE_SESSION_ID=x CLAUDE_CODE_CHILD_SESSION=1 \
+   CLAUDE_CODE_MESSAGING_SOCKET=/s CLAUDE_CODE_ENTRYPOINT=cli CLAUDE_CODE_EXECPATH=/c \
+   CLAUDE_CONFIG_DIR=/cfg ANTHROPIC_MODEL=m KEEPME=1 bash "$KEEP" -- envagent >/dev/null 2>&1
+seen=" $(cat "$SANDBOX/env.seen")"
+for v in CLAUDECODE CLAUDE_PID CLAUDE_EFFORT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH; do
+  case "$seen" in *" $v "*) _no "dropped: $v" "still set" ;; *) _ok "dropped: $v" ;; esac
+done
+for v in CLAUDE_CONFIG_DIR ANTHROPIC_MODEL KEEPME; do assert_contains "kept: $v" "$seen" " $v "; done
+
+section "Remote Control for a kept Claude session (SCRUBJAY_CLAUDE_RC=on)"
+cat > "$SANDBOX/stubbin/rcagent" <<'EOF'
+#!/usr/bin/env bash
+{ printf 'args='; printf '[%s]' "$@"; printf ' presence=%s\n' "${CLAUDE_CLIENT_PRESENCE_FILE:-}"; } >> "$SANDBOX/rc.calls"
+[ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ] && [ -f "$CLAUDE_CLIENT_PRESENCE_FILE" ] && echo present >> "$SANDBOX/rc.calls"
+exit 0
+EOF
+chmod +x "$SANDBOX/stubbin/rcagent"
+PRES="$(bash -c '. "$1/bin/lib.sh"; sj_progress_dir' _ "$APP")/presence"
+host="$(bash -c '. "$1/bin/lib.sh"; sj_host' _ "$APP")"
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+mkdir -p "$SANDBOX/rcbin"; ln -sf "$SANDBOX/stubbin/rcagent" "$SANDBOX/rcbin/claude"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- "$SANDBOX/rcbin/claude" --model opus >/dev/null 2>&1
+got="$(head -n 1 "$SANDBOX/rc.calls")"
+assert_contains "the flag, named after host and session" "$got" "args=[--remote-control][$host · sj-claude-my-project][--model][opus]"
+assert_contains "the presence file is set" "$got" "presence=$PRES/sj-claude-my-project"
+assert_eq "attached at the start: present" "present" "$(sed -n 2p "$SANDBOX/rc.calls")"
+assert_eq "the session over: its files gone" "" "$(ls "$PRES" 2>/dev/null)"
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- rcagent --rc mine >/dev/null 2>&1
+assert_contains "a launch with its own --rc: left as it is" "$(cat "$SANDBOX/rc.calls")" "args=[--rc][mine] presence="
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex bash "$KEEP" --as claude -- rcagent >/dev/null 2>&1
+assert_contains "off by default" "$(cat "$SANDBOX/rc.calls")" "args=[] presence="
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as opencode -- rcagent >/dev/null 2>&1
+assert_contains "not for another harness" "$(cat "$SANDBOX/rc.calls")" "args=[] presence="
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --detach --as claude -- rcagent >/dev/null 2>&1
+assert_contains "--detach: the flag too" "$(head -n 1 "$SANDBOX/rc.calls")" "[--remote-control]"
+assert_eq "--detach: nobody attached, not present" "" "$(sed -n 2p "$SANDBOX/rc.calls")"
+cat > "$SANDBOX/stubbin/rcwrap" <<'EOF2'
+#!/usr/bin/env bash
+shift; exec rcagent "$@"
+EOF2
+chmod +x "$SANDBOX/stubbin/rcwrap"
+: > "$SANDBOX/tmux.sessions"; : > "$SANDBOX/rc.calls"
+ex SCRUBJAY_CLAUDE_RC=on bash "$KEEP" --as claude -- bash "$SANDBOX/stubbin/rcwrap" 48a9b66a >/dev/null 2>&1
+assert_contains "a wrapper --as claude: the flag last, handed on (not to bash)" "$(head -n 1 "$SANDBOX/rc.calls")" \
+  "args=[--remote-control][$host · sj-claude-my-project] presence="
+mkdir -p "$PRES"; : > "$PRES/sj-claude-x.rc"; : > "$PRES/sj-claude-x"
+bash "$KEEP" presence sj-claude-x
+assert_eq "presence: no client, the file goes" "no" "$([ -f "$PRES/sj-claude-x" ] && echo yes || echo no)"
+bash "$KEEP" presence sj-claude-y
+assert_eq "presence: a session without Remote Control leaves nothing" "no" "$([ -f "$PRES/sj-claude-y" ] && echo yes || echo no)"
+bash "$KEEP" presence ../etc
+assert_eq "presence: not an sj session, nothing" "sj-claude-x.rc" "$(cd "$PRES" && echo *)"
+rm -rf "$PRES"
+
 assert_contains "install hint names the package" "$(bash -c '. "$1/bin/lib.sh"; sj_install_hint tmux' _ "$APP")" "tmux"
 assert_eq "no package manager: still useful" "install 'tmux' with this system's package manager" \
   "$(PATH=/nonexistent /bin/bash -c '. "$1/bin/lib.sh"; sj_install_hint tmux' _ "$APP")"

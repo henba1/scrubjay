@@ -154,7 +154,8 @@ echo otherhost > "$SANDBOX/ssh.aliases"; echo sj-claude-proj-2 > "$SANDBOX/ssh.w
 bash "$SJ" attach dddd0004 >/dev/null 2>&1
 assert_contains "elsewhere: asks that host which tmux session" "$(calls ssh | head -n 1)" "BatchMode=yes"
 assert_contains "via its own sj where" "$(calls ssh | head -n 1)" "bin/sj.sh\" where $D"
-assert_eq "then attaches over ssh" "-t otherhost tmux attach-session -t =sj-claude-proj-2" "$(calls ssh | sed -n 2p)"
+assert_contains "then attaches over ssh, through that host's own sj" "$(calls ssh | sed -n 2p)" "-t otherhost bash"
+assert_contains "naming the session, no =-word for zsh to expand" "$(calls ssh | sed -n 2p)" "bin/sj.sh\" attach sj-claude-proj-2"
 rm -f "$SANDBOX/ssh."*
 SCRUBJAY_SSH_HOSTS="nas=x otherhost=other-lan" bash "$SJ" attach dddd0004 >/dev/null 2>&1
 assert_contains "SCRUBJAY_SSH_HOSTS names the alias" "$(calls ssh)" "other-lan"
@@ -193,7 +194,7 @@ assert_contains "or to hand off anyway" "$out" "sj resume --force dddd0004"
 assert_eq "without a terminal: exit 3, nothing started" "3:" "$rc:$(calls claude)"
 echo otherhost > "$SANDBOX/ssh.aliases"; echo sj-claude-proj > "$SANDBOX/ssh.where"
 echo a | SJ_ASSUME_TTY=1 bash "$SJ" resume dddd0004 >/dev/null 2>&1
-assert_contains "a: attaches there" "$(calls ssh)" "-t otherhost tmux attach-session -t =sj-claude-proj"
+assert_contains "a: attaches there" "$(calls ssh)" "bin/sj.sh\" attach sj-claude-proj"
 echo h | SJ_ASSUME_TTY=1 bash "$SJ" resume dddd0004 >/dev/null 2>&1
 assert_eq "h: hands it off (here: its transcript)" "$work|--resume $D" "$(calls claude)"
 rm -f "$SANDBOX/claude.calls"
@@ -248,5 +249,55 @@ for sh in bash zsh; do
   # shellcheck disable=SC2016
   assert_eq "$sh: a function of yours named sj is left alone" "mine" "$("$sh" -c 'sj() { echo mine; }; . "$0"; sj' "$APP/bin/sj-shell.sh" 2>&1)"
 done
+
+
+section "sj offer: the login question after a push"
+reset
+offer() { env SJ_OFFER_ASSUME_TTY=1 bash "$SJ" offer 2>&1; }
+pushed() { mkdir -p "$SCRUBJAY_RUN_DIR/notify"; echo "$((NOW - $2))" > "$SCRUBJAY_RUN_DIR/notify/$1.waiting.push"; }
+pa="$(agent "$A" idle sj-claude-w)"; lease "$SCRUBJAY_RUN_DIR/live" "$A" waiting 60 /home/u/proj "$pa"; pushed "$A" 120
+out="$(printf '\n' | offer)"
+assert_contains "names the session and what it waits for" "$out" "proj · ${A:0:8} is waiting for a permission"
+assert_contains "Enter attaches" "$(calls tmux)" "attach-session -t =sj-claude-w"
+rm -f "$SANDBOX/tmux.calls"
+printf 'n\n' | offer >/dev/null
+assert_eq "n: nothing" "" "$(calls tmux)"
+offer </dev/null >/dev/null
+assert_eq "no answer (a closed stdin): nothing" "" "$(calls tmux)"
+assert_eq "not a terminal: silent" "" "$(bash "$SJ" offer </dev/null 2>&1)"
+assert_eq "SCRUBJAY_LOGIN_OFFER=off: silent" "" "$(printf '\n' | SCRUBJAY_LOGIN_OFFER=off offer)"
+assert_eq "inside tmux: silent" "" "$(printf '\n' | TMUX=x offer)"
+pushed "$A" 4000
+assert_eq "a push older than the window: silent" "" "$(printf '\n' | offer)"
+pushed "$A" 120; lease "$SCRUBJAY_RUN_DIR/live" "$A" working 60 /home/u/proj "$pa"
+assert_eq "working again: it does not need you" "" "$(printf '\n' | offer)"
+lease "$SCRUBJAY_RUN_DIR/live" "$A" idle 60 /home/u/proj "$pa"
+assert_contains "idle: your move" "$(printf 'n\n' | offer)" "finished its turn, your move"
+pb="$(agent "$B" idle sj-claude-w-2)"; lease "$SCRUBJAY_RUN_DIR/live" "$B" waiting 30 /home/u/other "$pb"; pushed "$B" 30
+rm -f "$SANDBOX/tmux.calls"
+out="$(printf '2\n' | offer)"
+assert_contains "two: a numbered list, newest push first" "$out" "1) other · ${B:0:8}"
+assert_contains "and the older second" "$out" "2) proj · ${A:0:8}"
+assert_contains "2 attaches the second" "$(calls tmux)" "attach-session -t =sj-claude-w"
+case "$(calls tmux)" in *"=sj-claude-w-2"*) _no "not the first" "$(calls tmux)" ;; *) _ok "not the first" ;; esac
+rm -f "$SANDBOX/tmux.calls"
+printf '7\n' | offer >/dev/null
+assert_eq "a number out of range: nothing" "" "$(calls tmux)"
+pc="$(agent "$C" idle sj-claude-x 1)"; lease "$SCRUBJAY_RUN_DIR/live" "$C" waiting 10 /home/u/x "$pc"; pushed "$C" 10
+case "$(printf 'n\n' | offer)" in *"${C:0:8}"*) _no "attached elsewhere: not offered" "it was" ;; *) _ok "attached elsewhere: not offered" ;; esac
+kill "$pb" 2>/dev/null; sleep 0.2
+case "$(printf 'n\n' | offer)" in *"${B:0:8}"*) _no "its agent gone: not offered" "it was" ;; *) _ok "its agent gone: not offered" ;; esac
+assert_eq "sourced by a non-interactive shell over SSH: no question" "" \
+  "$(SSH_CONNECTION='1 2 3 4' bash -c '. "$1/bin/sj-shell.sh"' _ "$APP" 2>&1 </dev/null)"
+if command -v zsh >/dev/null 2>&1; then
+  # zsh asks at the first prompt, not while the rc runs (an instant prompt hides startup I/O).
+  # shellcheck disable=SC2016  # expands in the inner shell
+  out="$(env -u TMUX -u CLAUDECODE -u SJSH_OFFERED SSH_CONNECTION='1 2 3 4' \
+    zsh -fic '. "$1/bin/sj-shell.sh"; print -r -- "hooks=${precmd_functions[*]}"' _ "$APP" 2>&1 </dev/null)"
+  assert_contains "zsh: the question waits for the first prompt" "$out" "hooks=_sj_offer_once"
+else
+  skip "zsh: the question waits for the first prompt" "zsh not installed"
+fi
+rm -rf "$SCRUBJAY_RUN_DIR/notify"
 
 finish

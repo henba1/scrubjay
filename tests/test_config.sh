@@ -160,9 +160,40 @@ check "shared AGENTS.md lands as a user rule" test -L "$CLAUDE_CONFIG_DIR/rules/
 check "the rule resolves to the data repo"   test -f "$CLAUDE_CONFIG_DIR/rules/shared-agents.md"
 check "commands still link (no regression)"  test -L "$CLAUDE_CONFIG_DIR/commands/sjrecall.md"
 
+# A sync runs at SessionStart while Claude Code reads ~/.claude/commands: a link that is already
+# right must not be removed and re-made, or a session can start without it.
+cmds_before="$(ls -li "$CLAUDE_CONFIG_DIR/commands")"
+ln -s "$SCRUBJAY_DATA/claude-md/commands/gone.md" "$CLAUDE_CONFIG_DIR/commands/gone.md"
+bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
+assert_eq "a re-sync leaves correct command links in place (same inodes)" "$cmds_before" "$(ls -li "$CLAUDE_CONFIG_DIR/commands")"
+check "a link whose source is gone is retracted" bash -c '! test -L "$1"' _ "$CLAUDE_CONFIG_DIR/commands/gone.md"
+check "no temp link is left behind" bash -c '! ls -a "$1" | grep -q "^\.sj-link"' _ "$CLAUDE_CONFIG_DIR/commands"
+# A temp from a sync that died is swept; one from a sync still running is not.
+mkdir -p "$CLAUDE_CONFIG_DIR/.sj-link-tmp"
+ln -s /nowhere "$CLAUDE_CONFIG_DIR/.sj-link-tmp/.sj-link.999999.x.md"
+ln -s /nowhere "$CLAUDE_CONFIG_DIR/.sj-link-tmp/.sj-link.$$.y.md"
+bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
+check "a dead sync's temp is swept"     bash -c '! test -L "$1"' _ "$CLAUDE_CONFIG_DIR/.sj-link-tmp/.sj-link.999999.x.md"
+check "a live sync's temp is left alone" test -L "$CLAUDE_CONFIG_DIR/.sj-link-tmp/.sj-link.$$.y.md"
+rm -f "$CLAUDE_CONFIG_DIR/.sj-link-tmp/.sj-link.$$.y.md"
+
 before="$(ls -l "$CLAUDE_CONFIG_DIR/skills" "$CLAUDE_CONFIG_DIR/output-styles")"
 bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
 assert_eq "a second sync changes nothing" "$before" "$(ls -l "$CLAUDE_CONFIG_DIR/skills" "$CLAUDE_CONFIG_DIR/output-styles")"
+
+# A skill whose source moves is renamed over in place (same name, new target), never left missing.
+mkdir -p "$SANDBOX/alt/deploy"; printf -- '---\nname: deploy\n---\nAlt.\n' > "$SANDBOX/alt/deploy/SKILL.md"
+. "$APP/bin/lib.sh"
+( CLAUDE_DIR="$CLAUDE_CONFIG_DIR"; eval "$(sed -n '/^_link_converge()/,/^}/p' "$APP/bin/claude-sync.sh")"
+  _link_converge "$CLAUDE_CONFIG_DIR/skills" directory "$SCRUBJAY_DATA/claude-md/skills" "$SANDBOX/alt" )
+assert_eq "a retargeted skill link points at the new source" "$SANDBOX/alt/deploy" "$(readlink "$CLAUDE_CONFIG_DIR/skills/deploy")"
+check "and was not moved INTO the old one" bash -c '! test -L "$1/deploy"' _ "$SCRUBJAY_DATA/claude-md/skills/deploy"
+# A plain FILE of the same name in a later source does not shadow a skill directory.
+rm -rf "$SANDBOX/alt/deploy"; printf 'not a skill\n' > "$SANDBOX/alt/deploy"
+( eval "$(sed -n '/^_link_converge()/,/^}/p' "$APP/bin/claude-sync.sh")"
+  _link_converge "$CLAUDE_CONFIG_DIR/skills" directory "$SCRUBJAY_DATA/claude-md/skills" "$SANDBOX/alt" )
+assert_eq "a same-named file elsewhere does not unlink the skill" "$SCRUBJAY_DATA/claude-md/skills/deploy" "$(readlink "$CLAUDE_CONFIG_DIR/skills/deploy")"
+rm -rf "$SANDBOX/alt"
 
 # Delete the source: our link must be retracted, not left dangling.
 rm -rf "$SCRUBJAY_DATA/claude-md/skills/deploy"

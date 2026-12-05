@@ -92,6 +92,7 @@ assert_eq "one push" 1 "$(pushes)"
 b="$(last_body)"
 assert_eq "to the topic" "$TOPIC" "$(jq -r .topic <<<"$b")"
 assert_eq "priority high" 4 "$(jq -r .priority <<<"$b")"
+assert_eq "a parrot: the agent wants you" parrot "$(jq -r ".tags[0]" <<<"$b")"
 assert_contains "the title says what it waits for" "$(jq -r .title <<<"$b")" "w on testhost: waiting for a permission"
 assert_contains "names the session" "$(jq -r .message <<<"$b")" "session: ${S:0:8} · tmux sj-w"
 assert_contains "and how to get to it: the front door, sj, now that it exists" "$(jq -r .message <<<"$b")" "attach: sj attach 11111111"
@@ -110,6 +111,7 @@ mark working; long_turn 400; mark idle; settle 2
 assert_eq "a long turn: pushed" 2 "$(pushes)"
 b="$(last_body)"
 assert_eq "priority default" 3 "$(jq -r .priority <<<"$b")"
+assert_eq "a hatched chick: the work is done" hatched_chick "$(jq -r ".tags[0]" <<<"$b")"
 assert_contains "the title says whose turn" "$(jq -r .title <<<"$b")" "your turn (6 min of work)"
 assert_contains "the last reply's start" "$(jq -r .message <<<"$b")" "Done. I could not run the sudo step myself"
 case "$(jq -r .message <<<"$b")" in *"earlier reply"*) _no "the last reply only" "an earlier one too" ;; *) _ok "the last reply only" ;; esac
@@ -208,5 +210,84 @@ assert_contains "a server that does not answer is a failure" "$out" "does not an
 assert_contains "none configured: a note" "$(bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "push: off"
 assert_contains "half configured: a failure" "$(SCRUBJAY_NTFY_URL=http://x bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "SCRUBJAY_NTFY_TOPIC is not set"
 assert_contains "a bad mode: a failure" "$(SCRUBJAY_NTFY_URL=http://x SCRUBJAY_NTFY_TOPIC=t SCRUBJAY_PUSH=yes bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "is not off, detached or always"
+
+section "a tap opens the session: the Claude app with Remote Control, else the SSH app"
+export SCRUBJAY_NTFY_URL=http://ntfy.example:8080 SCRUBJAY_NTFY_TOPIC="$TOPIC"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "nothing set: no click" "null" "$(jq -r .click <<<"$b")"
+assert_eq "nothing set: no button" "null" "$(jq -r .actions <<<"$b")"
+export SCRUBJAY_PUSH_SSH_URL="ssh://me@10.0.0.5:22"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "an SSH link: the tap opens it" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$b")"
+assert_eq "an SSH link alone: no second button for it" "null" "$(jq -r .actions <<<"$b")"
+mkdir -p "$CLAUDE_CONFIG_DIR/sessions"
+echo '{"sessionId":"'$S'","bridgeSessionId":"session_01AbCdEf"}' > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+b="$(last_body)"
+assert_eq "Remote Control: the tap opens the Claude session" "https://claude.ai/code/session_01AbCdEf" "$(jq -r .click <<<"$b")"
+assert_eq "and a Terminal button" "Terminal ssh://me@10.0.0.5:22" "$(jq -r '.actions[0] | "\(.label) \(.url)"' <<<"$b")"
+assert_contains "the link in the text, too" "$(jq -r .message <<<"$b")" "claude: https://claude.ai/code/session_01AbCdEf"
+echo '{"bridgeSessionId":"x\"; evil"}' > "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+forget; mark working; mark waiting; settle $(( $(pushes) + 1 ))
+assert_eq "an id that is not one: back to the SSH link" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$(last_body)")"
+rm -f "$CLAUDE_CONFIG_DIR/sessions/$$.json"
+SCRUBJAY_PUSH_SSH_URL='ssh://me@host; rm' bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "a link with a space is not used" "null" "$(jq -r .click <<<"$(last_body)")"
+bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "test-push: the tap opens the SSH app" "ssh://me@10.0.0.5:22" "$(jq -r .click <<<"$(last_body)")"
+assert_contains "sj-doctor says what a tap opens" "$(bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" "push: a tap opens this host in your SSH app"
+unset SCRUBJAY_PUSH_SSH_URL SCRUBJAY_NTFY_URL SCRUBJAY_NTFY_TOPIC
+
+section "quiet hours: no push in the window, test-push regardless"
+export SCRUBJAY_NTFY_URL=http://ntfy.example:8080 SCRUBJAY_NTFY_TOPIC="$TOPIC" SCRUBJAY_QUIET_HOURS=22:00-07:00
+before="$(pushes)"
+for t in 22:00 23:59 00:00 06:59; do forget; SJ_NOTIFY_NOW=$t mark working; SJ_NOTIFY_NOW=$t mark waiting; done; settle $((before + 1))
+assert_eq "22:00, 23:59, 00:00, 06:59: nothing" "$before" "$(pushes)"
+forget; SJ_NOTIFY_NOW=07:00 mark working; SJ_NOTIFY_NOW=07:00 mark waiting; settle $((before + 1))
+assert_eq "07:00: pushed" $((before + 1)) "$(pushes)"
+before="$(pushes)"
+forget; SCRUBJAY_QUIET_HOURS=12-13 SJ_NOTIFY_NOW=12:30 mark working; SCRUBJAY_QUIET_HOURS=12-13 SJ_NOTIFY_NOW=12:30 mark waiting; settle $((before + 1))
+assert_eq "a window within a day: 12:30 in 12-13, nothing" "$before" "$(pushes)"
+SJ_NOTIFY_NOW=23:00 bash "$APP/bin/sj-notify.sh" test-push >/dev/null 2>&1
+assert_eq "test-push goes out regardless" $((before + 1)) "$(pushes)"
+unset SCRUBJAY_NTFY_URL SCRUBJAY_NTFY_TOPIC SCRUBJAY_QUIET_HOURS
+
+section "setup: a random topic into the config, never printed"
+C="$HOME/.config/scrubjay/config"
+cfg_vals() {  # URL|TOPIC as the config sets them
+  # shellcheck source=/dev/null
+  . "$C"; echo "$SCRUBJAY_NTFY_URL|$SCRUBJAY_NTFY_TOPIC"
+}
+# shellcheck disable=SC2016
+printf ': "${SCRUBJAY_NOTIFY:=on}"\n# : "${SCRUBJAY_NTFY_URL:=http://ntfy.example:8080}"\n# : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"\n# : "${SCRUBJAY_NTFY_TOKEN:=<token>}"\n' > "$C"
+out="$(bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 2>&1)"; rc=$?
+assert_eq "exits 0" 0 "$rc"
+got="$(cfg_vals)"
+assert_eq "the URL is live" "http://ntfy.example:8080" "${got%%|*}"
+gen="${got#*|}"
+case "$gen" in sj-????????????????????????????????) _ok "a random topic: sj- and 32 hex" ;; *) _no "a random topic: sj- and 32 hex" "$gen" ;; esac
+case "$out" in *"$gen"*) _no "the topic is not printed" "$out" ;; *) _ok "the topic is not printed" ;; esac
+assert_contains "the server is checked" "$out" "the server answers its health check"
+assert_contains "the phone's steps" "$out" "Use another server"
+assert_eq "the commented examples replaced, not added to" 1 "$(grep -c 'SCRUBJAY_NTFY_TOPIC' "$C")"
+# shellcheck disable=SC2016
+assert_contains "the token line left alone" "$(cat "$C")" '# : "${SCRUBJAY_NTFY_TOKEN:=<token>}"'
+assert_contains "the rest kept" "$(cat "$C")" 'SCRUBJAY_NOTIFY:=on'
+assert_eq "the config is the owner's alone" 600 "$(stat -c %a "$C" 2>/dev/null || stat -f %Lp "$C")"
+bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:9090 >/dev/null 2>&1
+got="$(cfg_vals)"
+assert_eq "re-run: a new URL, the same topic" "http://ntfy.example:9090|$gen" "$got"
+: > "$C"
+SCRUBJAY_NTFY_TOPIC="$TOPIC" bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 >/dev/null 2>&1
+assert_eq "a preset topic is used, and appended" "$TOPIC" "$(t="$(cfg_vals)"; echo "${t#*|}")"
+out="$(STUB_HTTP=fail bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080 2>&1)"
+assert_contains "a server that does not answer: said, still set up" "$out" "does not answer its health check"
+: > "$C"
+check_fails "no URL: fails" bash "$APP/bin/sj-notify.sh" setup
+check_fails "not a URL: fails" bash "$APP/bin/sj-notify.sh" setup 'ntfy.example"; rm -rf ~'
+check_fails "a bad topic: fails" env SCRUBJAY_NTFY_TOPIC='a b' bash "$APP/bin/sj-notify.sh" setup http://ntfy.example:8080
+assert_eq "nothing written on failure" "" "$(cat "$C")"
 
 finish

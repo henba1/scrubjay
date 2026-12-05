@@ -61,6 +61,13 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   for the human (where the copy runs, how to attach), `additionalContext` telling the model to raise
   it first. Silent otherwise; its own hook because a hook's stdout is JSON only when all of it is.
   Registered by `bin/claude-sync.sh`. Tests: `tests/test_dupe_guard.sh`.
+- `bin/keepers/<keeper>.sh` — **the keeper seam**: where a kept agent lives, and how sj finds, attaches
+  to, reads and closes it (`sjk_*`; contract in `bin/keepers/README.md`). `SCRUBJAY_KEEPER` picks one
+  (default `tmux`; `hc`, herdr-core terminals, is experimental). `bin/sj-keep.sh` starts agents through it
+  (`sjk_start`); `bin/sj.sh`, `bin/sj-reap.sh`, `bin/sj-notify.sh` and `hooks/dupe-guard.sh` find them
+  through it; the tmux status bar and popup picker stay tmux's own interface. Under hc, `sj-keep.sh
+  announce` tells hc how to resume the conversation after a lost core (OSC 7577), and `bin/sj-live.sh`
+  labels the terminal (`sj.sid`, `sj.state`). Tests: `tests/test_keeper.sh`, `tests/test_keeper_hc.sh`.
 - `bin/sj-reap.sh` — the other half of keeping agents: stray ones (detached and idle 24 h, a duplicate
   copy of one conversation quiet 30 min, or idle 12 h under memory pressure) get their screen saved as
   `<sid>/reaped-*.txt` beside the transcript and are published, then stopped. A detached pane whose
@@ -95,8 +102,15 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   last reply. Sent detached with curl (wget as fallback), deduped per session and kind for 10 min.
   The topic is a capability: it lives only in the user's config, travels in the request body, and is
   never printed (sj-doctor masks it; it posts a test push only with `--push`). `sj-notify.sh test-push`
-  sends one. Which tmux pane an agent is in, and whether it is attached, is `sj_tmux_pane_of` in
+  sends one. Which place an agent runs in, and whether it is attached, is `sj_keeper_place_of` in
   `bin/lib.sh`, shared with `bin/sj-reap.sh`. Tests: `tests/test_notify.sh`, `tests/test_push.sh`.
+- `bin/sj-job.sh` — jobs: agents started on a schedule (`sj job`, `/sjjob`). Specs are
+  `<data>/jobs/<name>.toml`, read by `bin/sj-job.py` (TOML → JSON, and the run record from the
+  stream-json). A run is `claude -p --permission-mode dontAsk` with the job's settings profile, under a
+  per-job lock and timeout; its record (`.run`, never `.json`) is relayed to `<host>/jobs/<job>/`. The
+  catalogue row carries `job=/run=/trigger=` (`sj_log_row`). Timers are systemd user units from
+  `sj job install`. Shown under Jobs in `/sjview` (`/api/jobs`). Docs: `docs/jobs.md`. Tests:
+  `tests/test_jobs.sh`.
 - `bin/sj-moves.sh` — the moves ledger (`<data>/moves/<host>.tsv`): where a path went after a session
   recorded it. Applied at read time by the viewer, told to a resumed agent by `hooks/sync-session.sh`,
   and fed to `bin/sj-resume.sh`'s rewrite map. Transcripts are a record and are not edited. Tests:
@@ -146,9 +160,19 @@ Steps:
    `bin/sj-mount.sh` — see below); which coding harnesses to sync config into (`SCRUBJAY_HARNESSES` — onboard
    auto-detects installed ones via each adapter's PATH-based `sjh_present`, so you usually only
    set this to override, e.g. an opencode that isn't on PATH yet); whether to ring the terminal bell
-   when an agent finishes a turn (`SCRUBJAY_NOTIFY=on|off`); an ntfy server and topic for phone pushes
-   (`SCRUBJAY_NTFY_URL`, `SCRUBJAY_NTFY_TOPIC` — the user's own choice of topic, which is a secret: ask
-   them to put it in the config themselves rather than pasting it into chat); and whether to enable
+   when an agent finishes a turn (`SCRUBJAY_NOTIFY=on|off`); whether to push to their phone when an agent
+   waits and nobody is attached — ask only for their ntfy server's URL (`SCRUBJAY_NTFY_URL`). Onboard
+   then writes a random topic it never prints. Never ask for the topic, never set
+   `SCRUBJAY_NTFY_TOPIC` yourself, and never read it from the config: it is a secret. Tell the user to
+   read it in a terminal of their own (`grep SCRUBJAY_NTFY_TOPIC ~/.config/scrubjay/config`) and
+   subscribe to it in the ntfy app, and relay the phone steps onboard prints (on an iPhone the server
+   needs `upstream-base-url`). On a machine that is already onboarded, `bin/sj-notify.sh setup <url>`
+   does the same on its own. With the push on, ask for the link a tap opens on this host in their
+   phone's SSH app (`SCRUBJAY_PUSH_SSH_URL`, e.g. `ssh://user@host:22`), and whether to keep the
+   bell and push quiet at night (`SCRUBJAY_QUIET_HOURS`, e.g. `22:00-07:00`). Where Claude sessions
+   are kept in tmux, ask whether they get Remote Control
+   (`SCRUBJAY_CLAUDE_RC=on|off`): say plainly that whoever is in their claude.ai account can then steer
+   those agents, and that Trusted Devices in claude.ai limits that to enrolled devices; and whether to enable
    cross-machine memory (on the `git` backend this puts real filesystem paths in a private GitHub
    repo — surface that trade-off, don't just enable it).
 2. **Confirm, then run non-interactively** from the clone, e.g.:

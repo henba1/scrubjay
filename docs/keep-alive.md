@@ -249,6 +249,58 @@ Where the information comes from: each harness's own registry of running session
 `~/.claude/sessions/`, via `bin/sj-live.sh`), the leases for the waiting state, and the process tree
 for where a session runs. It is read at most every eight seconds, however many clients look.
 
+### Remote Control for Claude
+
+With `SCRUBJAY_CLAUDE_RC=on`, a Claude session kept in tmux starts with Remote Control, named
+`<host> · <tmux session>`. It shows up in the Claude app under **Code**, where you can read it
+live, answer its permission prompts and type to it. A phone push about it opens it there
+([Tap to get back in](day-to-day.md#tap-to-get-back-in)). A launch that already passes
+`--remote-control` or `--rc` is left as it is. Other harnesses, and Claude outside tmux, are not
+touched.
+
+It also sets `CLAUDE_CLIENT_PRESENCE_FILE` to a file that exists while a tmux client is attached.
+Claude holds back its own pushes while that file exists, so if you turn them on (`/config`, "Push
+when actions required"), they follow the rule scrubjay's push does: only when nobody is at the
+terminal. Two global tmux hooks in slot 77 (`client-attached[77]`, `client-detached[77]`) keep the
+file current, leaving your own hooks alone.
+
+**What it costs:** whoever gets into your claude.ai account can steer these agents, with their
+permissions. Turn on **Trusted Devices** in your claude.ai settings, so only phones and browsers you
+have enrolled can view or steer a session, and protect the email or Google/Apple account you sign in
+with. It needs a claude.ai login (Pro or above) on the host; with an API key or a `setup-token`
+token, Claude starts the session without Remote Control. The conversation is also visible in
+claude.ai's session list.
+
+### Experimental: herdr-core (`hc`) instead of tmux
+
+`SCRUBJAY_KEEPER=hc` keeps agents in terminals of [herdr-core](https://github.com/herdrdev/herdr-core)'s
+`hc` instead of tmux sessions. tmux then is only where you look: a launch from inside tmux still goes to
+hc, and `sj attach` shows the agent in the pane you are in.
+
+```sh
+echo ': "${SCRUBJAY_KEEPER:=hc}"' >> ~/.config/scrubjay/config
+```
+
+What changes:
+
+- **One terminal per agent**, named like the tmux sessions (`sj-claude-<folder>`, lower case), labelled
+  `sj.harness`, `sj.host`, and, from the session hooks, `sj.sid` and `sj.state` (`hc ls --label
+  sj.sid=<id>` finds a conversation).
+- **It survives the hc core.** Terminals are started with `--keep`. A small announcer beside the agent
+  tells hc which conversation it holds, so when the core is lost (killed, crashed, upgraded) hc starts
+  that conversation again with the harness's resume command, in its folder.
+- **Attach with `sj attach <name|sid8>`.** hc doesn't say who is attached, so `sj attach` marks the
+  terminal while you look; a push and the reaper treat a terminal marked that way as attached. A
+  plain `hc attach` is not seen. Detach with hc's detach key (`ctrl+\` by default; set
+  `detach_key = "ctrl+q"` in `~/.config/herdr-core/config.toml` where `\` needs AltGr). A terminal
+  whose agent has ended is reported, not shown.
+- **One copy per conversation.** `claude resume <sid>`, `claude --resume <sid>` and `sj resume` attach to
+  a copy that still runs in a kept terminal instead of starting a second one.
+
+Not yet: the tmux status bar and the `sj` picker don't follow an agent into hc, and Remote Control
+for kept Claude sessions stays tmux-only. Start the hc core from a plain shell (`hc server restart
+--fresh`), not from inside an agent: every terminal inherits the core's environment.
+
 ## Limits
 
 - **It protects against the terminal going away, not the machine.** A reboot, power cut or a

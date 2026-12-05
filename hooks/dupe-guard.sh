@@ -24,10 +24,11 @@
 input="$(cat 2>/dev/null)" || input=""
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)" || exit 0
 . "$APP/bin/lib.sh" 2>/dev/null || exit 0
+sj_load_config 2>/dev/null
+sj_load_keeper 2>/dev/null
 command -v jq >/dev/null 2>&1 || exit 0
 sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)"
 [ -n "$sid" ] || exit 0
-TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"
 TAB="$(printf '\t')"
 NOW="$(date +%s)"
 
@@ -44,18 +45,13 @@ self_pid() {
   done
 }
 
-# tmux_of <pid> — "<session>\t<attached 0|1>" for the pane the process (or an ancestor) runs in
+# tmux_of <pid> — "<group>\t<attached 0|1>" for the keeper place the process (or an ancestor) runs in
 tmux_of() {
-  local panes p="$1" line
-  command -v "$TMUX_BIN" >/dev/null 2>&1 || return 1
-  panes="$("$TMUX_BIN" list-panes -a -F "#{pane_pid}${TAB}#{session_name}${TAB}#{session_attached}" 2>/dev/null)" || return 1
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    [ "$p" -gt 1 ] 2>/dev/null || return 1
-    line="$(awk -F '\t' -v p="$p" '$1 == p {print $2 "\t" ($3 > 0 ? 1 : 0); exit}' <<<"$panes")"
-    [ -n "$line" ] && { printf '%s' "$line"; return 0; }
-    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
-  done
-  return 1
+  local line group attached
+  line="$(sj_keeper_place_of "$1")" || return 1
+  IFS="$TAB" read -r _ _ group attached <<<"$line"
+  [ "${attached:-0}" -gt 0 ] 2>/dev/null && attached=1 || attached=0
+  printf '%s\t%s' "$group" "$attached"
 }
 
 age() {
@@ -78,7 +74,7 @@ while IFS="$TAB" read -r osid opid ostate oepoch _; do
     IFS="$TAB" read -r osess oatt <<<"$t"
     if [ "$oatt" = 1 ]; then where="tmux session $osess, attached elsewhere"
     else where="tmux session $osess, detached"; fi
-    how="/exit here, then: tmux attach -t $osess"
+    how="/exit here, then: $(sjk_attach_hint "$osess")"
     [ -z "$attach" ] && attach="$osess"
   fi
   quiet=$(( NOW - ${oepoch:-$NOW} )); [ "$quiet" -lt 0 ] && quiet=0
@@ -95,7 +91,7 @@ done < <(sjh_live_sessions 2>/dev/null)
 [ -n "$human" ] || exit 0
 
 msg="scrubjay: this conversation is ALSO running in $human. Two copies diverge and redo each other's work."
-[ -n "$attach" ] && msg="$msg Attach instead: /exit here, then tmux attach -t $attach"
+[ -n "$attach" ] && msg="$msg Attach instead: /exit here, then $(sjk_attach_hint "$attach")"
 ctx="IMPORTANT (scrubjay duplicate guard): this conversation ($sid) is already running in another process on $(sj_host):
 $model
 Two live copies of one conversation diverge: neither sees what the other does, both append to the same transcript, and work gets done twice. The other copy may have acted after the last turn you can see. Before doing anything else, tell the user about this in your first reply and ask whether to continue here or switch to the other copy. If they continue here, check the real state first (git log and status, files, running services) instead of trusting this transcript, and suggest stopping the other copy."

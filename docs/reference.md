@@ -177,15 +177,20 @@ editing needed:
 | `SCRUBJAY_SYNC_NOPULL=1` | sync at start but don't `git pull` first |
 | `SCRUBJAY_NOSHIP=1` | end the session without shipping its transcript |
 | `SCRUBJAY_NOTIFY=on` | ring the terminal bell when an agent finishes a turn or asks for a permission ([Notifications](day-to-day.md#notifications)) |
-| `SCRUBJAY_NTFY_URL=<url>`, `SCRUBJAY_NTFY_TOPIC=<topic>` | your ntfy server and topic: push to your phone when an agent waits and nobody is attached. The topic is a secret, so keep it in the config file ([Push to your phone](day-to-day.md#push-to-your-phone)) |
+| `SCRUBJAY_NTFY_URL=<url>`, `SCRUBJAY_NTFY_TOPIC=<topic>` | your ntfy server and topic: push to your phone when an agent waits and nobody is attached. The topic is a secret, so keep it in the config file. `bin/sj-notify.sh setup <url>` writes both, with a random topic ([Push to your phone](day-to-day.md#push-to-your-phone)) |
 | `SCRUBJAY_NTFY_TOKEN=<token>` | an ntfy access token, sent as a bearer token (optional) |
 | `SCRUBJAY_PUSH=detached` | when to push: `detached` (the default once URL and topic are set) only for agents in a tmux session nobody is attached to, `always` wherever they run, `off` never |
 | `SCRUBJAY_PUSH_MIN_TURN=<secs>` | a turn ending is pushed only after this much work (default 300). A permission prompt is always pushed |
+| `SCRUBJAY_PUSH_SSH_URL=<url>` | what a tap on a push opens: this host in your phone's SSH app, e.g. `ssh://you@10.0.0.5:22` ([Tap to get back in](day-to-day.md#tap-to-get-back-in)) |
+| `SCRUBJAY_LOGIN_OFFER=off` | at an SSH login, don't ask to attach to an agent a push was just sent for (default on; `SCRUBJAY_LOGIN_OFFER_WINDOW`, seconds, default 1800, says how recent) ([Tap to get back in](day-to-day.md#tap-to-get-back-in)) |
+| `SCRUBJAY_QUIET_HOURS=22:00-07:00` | no bell and no push in this window, local time; it may wrap midnight ([Quiet hours](day-to-day.md#quiet-hours)) |
+| `SCRUBJAY_CLAUDE_RC=on` | a Claude session kept in tmux gets Remote Control: the Claude app can open and steer it, and a push links to it ([Remote Control for Claude](keep-alive.md#remote-control-for-claude)) |
 | `SCRUBJAY_TURN_PUBLISH=0` | publish only at session end, not after every turn (takes effect at the next `claude-sync.sh`) |
 | `SCRUBJAY_LOG_NOGIT=1` | append the log line but don't commit/push it |
 | `SCRUBJAY_NORECONCILE=1` | don't sweep for sessions that ended without a clean exit |
 | `SCRUBJAY_REAP=on` | stop stray kept agents after saving their screen and publishing them: detached and idle 24 h (warned at 12 h), a duplicate copy of one conversation quiet 30 min, idle 12 h under memory pressure. `warn` only logs, `off` never runs. Thresholds `SCRUBJAY_REAP_WARN`/`_AFTER`/`_DUP_AFTER` (seconds). See [Keeping agents alive](keep-alive.md#stray-agents-are-reaped) |
 | `SCRUBJAY_KEEP=ssh` | run interactive agents inside tmux when launched over SSH, so closing the terminal doesn't kill them (`always`: whenever outside tmux; default `off`). See [Keeping agents alive](keep-alive.md) |
+| `SCRUBJAY_KEEPER=tmux` | what keeps those agents (`bin/keepers/<name>.sh`): `tmux`, or `hc` (experimental, see [herdr-core](keep-alive.md#experimental-herdr-core-hc-instead-of-tmux)) |
 | `SCRUBJAY_SSH_HOSTS="<host>=<alias> …"` | the SSH alias `sj attach` / `sj resume` use to reach a host whose scrubjay name is not itself an alias in `~/.ssh/config` |
 | `SCRUBJAY_SJ_RECENT=<s>` | how far back `sj ls` lists ended and exited sessions (default 86400, a day) |
 | `SCRUBJAY_VIEW_PORT=<n>` | the port `/sjview` listens on (default 7787; the next free one if taken) |

@@ -12,6 +12,9 @@
 #                                                continue one, by whichever path fits (it says which)
 #          sj view [<sid|sid8>|<project>]        the session map in a browser, on that session or project
 #          sj where <sid|sid8>                   the tmux session holding it here (for scripts and ssh)
+#          sj job …                              scheduled agent runs (bin/sj-job.sh; sj job help)
+#          sj offer                              at an SSH login: an agent a push was sent for, still
+#                                                waiting and detached? attach with one Enter
 #          sj help
 #
 # States: working (mid-turn), waiting (at a permission prompt), idle (its turn is over), ended (closed
@@ -55,6 +58,7 @@ set -uo pipefail
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$APP/bin/lib.sh"
 sj_load_config
+sj_load_keeper 2>/dev/null
 
 TMUX_BIN="${SJ_KEEP_TMUX:-tmux}"              # tests point these at stubs
 SSH_BIN="${SJ_SSH:-ssh}"
@@ -299,10 +303,6 @@ pick() {
 }
 
 # ── getting in ──────────────────────────────────────────────────────────────────────────────────────
-tmux_attach() {  # tmux_attach <name> — never returns
-  if [ -n "${TMUX:-}" ]; then exec "$TMUX_BIN" switch-client -t "=$1"; fi
-  exec "$TMUX_BIN" attach-session -t "=$1"
-}
 
 ssh_alias() {  # ssh_alias <host> — the SSH config alias that reaches <host>, or 1
   local pair hn
@@ -333,15 +333,18 @@ remote_attach() {  # remote_attach <host> <sid> — never returns on success
     echo "    $SSH_BIN -t $alias    then    sj ls"
     return 1
   fi
-  say "attaching over ssh: $SSH_BIN -t $alias tmux attach -t =$name"
-  exec "$SSH_BIN" -t "$alias" tmux attach-session -t "=$name"
+  # That host's own sj attaches, with its own keeper. The name passed is_id, so it needs no quoting,
+  # and no word starts with "=", which zsh (the login shell running it) would expand to a path.
+  say "attaching over ssh: $SSH_BIN -t $alias sj attach $name"
+  # shellcheck disable=SC2016  # expands on the remote host
+  exec "$SSH_BIN" -t "$alias" 'bash "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/../bin/sj.sh" attach '"$name"
 }
 
 # launch <cmd…> — run an agent the way the shell integration would: through sj-keep (so it lands in
-# tmux when SCRUBJAY_KEEP says so), but without its "attach instead?" question, which guesses by
-# folder where sj already looked by id. Never returns.
+# the keeper when SCRUBJAY_KEEP says so; sj-keep knows when this terminal already is one of its
+# places), but without its "attach instead?" question, where sj already looked by id. Never returns.
 launch() {
-  if [ -z "${TMUX:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+  if [ -t 0 ] && [ -t 1 ]; then
     exec bash "$APP/bin/sj-keep.sh" --as claude --force --no-offer -- "$@"
   fi
   exec "$@"
@@ -371,10 +374,10 @@ cmd_where() {
 cmd_attach() {
   local want="${1:-}" rows sid hit host tmux att pid
   [ -n "$want" ] || { echo "usage: sj attach <tmux-name|sid|sid8>" >&2; return 2; }
-  if sj_has "$TMUX_BIN" && "$TMUX_BIN" has-session -t "=$want" 2>/dev/null; then
-    say "attaching to tmux session '$want'"; tmux_attach "$want"
+  if sjk_has "$want"; then
+    say "attaching to $(sj_keeper) session '$want'"; sjk_attach "$want"
   fi
-  is_sid "$want" || { say "no tmux session '$want' here, and it is not a session id"; return 1; }
+  is_sid "$want" || { say "no $(sj_keeper) session '$want' here, and it is not a session id"; return 1; }
   rows="$(collect)"
   sid="$(pick "$want" "$rows")" || return 2
   [ -n "$sid" ] || { say "no session matches '$want' (sj ls shows what runs where)"; return 1; }
@@ -385,8 +388,8 @@ cmd_attach() {
       say "${sid:0:8} runs here outside tmux (pid $pid), in the terminal it was started from: nothing to attach to."
       return 1
     fi
-    say "attaching to tmux session '$tmux'$([ "$att" = 1 ] && echo ', already attached elsewhere (tmux shares it)')"
-    tmux_attach "$tmux"
+    say "attaching to $(sj_keeper) session '$tmux'$([ "$att" = 1 ] && echo ', already attached elsewhere (tmux shares it)')"
+    sjk_attach "$tmux"
   fi
   hit="$(remote_live "$sid" "$rows")"
   if [ -n "$hit" ]; then
@@ -424,9 +427,9 @@ cmd_resume() {
     if [ -n "$hit" ]; then
       IFS="$TAB" read -r _ _ _ state _ tmux att _ pid <<<"$hit"
       if [ "$force" = 0 ] && [ "$tmux" != - ]; then
-        say "${sid:0:8} is still running here ($state), in tmux session '$tmux'$([ "$att" = 1 ] && echo ', attached elsewhere too')."
+        say "${sid:0:8} is still running here ($state), in $(sj_keeper) session '$tmux'$([ "$att" = 1 ] && echo ', attached elsewhere too')."
         say "attaching to it: a fresh resume would be a second copy, and the two would diverge."
-        tmux_attach "$tmux"
+        sjk_attach "$tmux"
       elif [ "$force" = 0 ]; then
         say "${sid:0:8} is still running here outside tmux (pid $pid), in the terminal it was started from."
         say "a second copy would diverge from it, so sj will not start one. Go back to that terminal, or"
@@ -479,6 +482,59 @@ cmd_resume() {
   launch bash "$APP/bin/sj-claude-resume.sh" "${sid:-$want}" "${rest[@]+"${rest[@]}"}"
 }
 
+# ── sj offer: the login question ─────────────────────────────────────────────────────────────────────
+# bin/sj-shell.sh runs this once per interactive SSH login outside tmux. A phone push (sj-notify.sh)
+# names the session, but the phone cannot copy just the attach line: so the login itself asks. Offered:
+# a session pushed within SCRUBJAY_LOGIN_OFFER_WINDOW seconds (1800), whose agent is still alive and
+# waiting or idle (not working: then it does not need you), in a tmux session no client is attached
+# to. Newest push first. SCRUBJAY_LOGIN_OFFER=off turns it off. Silent when there is nothing.
+offer_rows() {  # TSV <push-ts> <sid> <state> <tmux session> <project>, newest first, one per sid
+  local f b sid ts lease state pid cwd line session attached panes window="${SCRUBJAY_LOGIN_OFFER_WINDOW:-1800}"
+  case "$window" in ''|*[!0-9]*) window=1800 ;; esac
+  panes="$(sjk_places)"
+  for f in "$RUN/notify/"*.push; do
+    [ -f "$f" ] || continue
+    b="$(basename "$f" .push)"; sid="${b%.*}"
+    is_id "$sid" || continue
+    ts="$(cat "$f" 2>/dev/null)"; case "$ts" in ''|*[!0-9]*) continue ;; esac
+    [ $((NOW - ts)) -le "$window" ] || continue
+    lease="$RUN/live/$sid.lease"; [ -f "$lease" ] || continue
+    IFS="$TAB" read -r state pid cwd < <(jq -r '[.state // "", .pid // "", .cwd // ""] | @tsv' "$lease" 2>/dev/null)
+    case "$state" in waiting|idle) ;; *) continue ;; esac
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then continue; fi
+    line="$(sj_keeper_place_of "$pid" "$panes")" || continue
+    IFS="$TAB" read -r _ _ session attached <<<"$line"
+    [ "${attached:-0}" = 0 ] || continue
+    printf '%s\t%s\t%s\t%s\t%s\n' "$ts" "$sid" "$state" "$session" "$(basename "${cwd:-?}")"
+  done | sort -t "$TAB" -k1,1nr | awk -F '\t' '!seen[$2]++'
+}
+
+cmd_offer() {
+  local rows n i ans what pick
+  [ "${SCRUBJAY_LOGIN_OFFER:-on}" = on ] || return 0
+  [ -z "${TMUX:-}" ] || return 0
+  [ "${SJ_OFFER_ASSUME_TTY:-0}" = 1 ] || { [ -t 0 ] && [ -t 1 ]; } || return 0
+  rows="$(offer_rows)"; [ -n "$rows" ] || return 0
+  n="$(printf '%s\n' "$rows" | wc -l | tr -d ' ')"
+  i=0
+  while IFS="$TAB" read -r ts sid state session proj; do
+    i=$((i + 1))
+    case "$state" in waiting) what="is waiting for a permission" ;; *) what="finished its turn, your move" ;; esac
+    if [ "$n" = 1 ]; then printf 'scrubjay: %s · %s %s (push %s)\n' "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2
+    else printf '  %d) %s · %s %s (push %s)\n' "$i" "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2; fi
+  done <<<"$rows"
+  if [ "$n" = 1 ]; then printf 'attach? [Y/n] ' >&2; pick=1
+  else printf 'scrubjay: attach which? [1-%d, Enter = 1, n = none] ' "$n" >&2; pick=""; fi
+  ans=""; read -r ans || ans=n
+  case "$ans" in
+    ''|y|Y|yes) pick="${pick:-1}" ;;
+    *[!0-9]*) return 0 ;;
+    *) if [ "$n" -gt 1 ] && [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then pick="$ans"; else return 0; fi ;;
+  esac
+  session="$(printf '%s\n' "$rows" | sed -n "${pick}p" | cut -f4)"
+  [ -n "$session" ] && sjk_attach "$session"
+}
+
 usage() { awk 'NR > 4 && /^#/ {sub(/^# ?/, ""); print; next} NR > 4 {exit}' "${BASH_SOURCE[0]}"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -490,8 +546,10 @@ case "$cmd" in
   attach|a) cmd_attach "$@" ;;
   resume|r) cmd_resume "$@" ;;
   where)    cmd_where "$@" ;;
+  offer)    cmd_offer ;;
+  job|jobs) exec bash "$APP/bin/sj-job.sh" "$@" ;;
   help|-h|--help) usage ;;
   '') if [ -t 0 ] && [ -t 1 ]; then cmd_pick; fi; usage; exit 2 ;;
   -*) cmd_pick "$cmd" "$@" ;;
-  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, help)" >&2; exit 2 ;;
+  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, help)" >&2; exit 2 ;;
 esac

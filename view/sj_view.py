@@ -306,6 +306,8 @@ def _node(sid: str, rows: list[dict], arch: Archive, mv: dict | None = None) -> 
         "hosts": _hops([w["host"] for w in rows]),
         "resumed_from": next((w["resumed_from"] for w in reversed(rows) if w.get("resumed_from")), ""),
         "rows": len(rows), "archived": bool(arch.readable(sid8)),
+        # A scheduled run (bin/sj-job.sh): which job, which run of it, and what started it.
+        "job": last.get("job", ""), "run": last.get("run", ""), "trigger": last.get("trigger", ""),
     }
 
 
@@ -594,6 +596,15 @@ def graph(st: "State") -> dict:
         if src and src != n["sid"]:
             edges.append({"from": src, "to": n["sid"], "kind": "carry",
                           "label": f"carried over · {n['resumed_from'].partition(':')[0]}"})
+    # The sessions of one job run, in order (a run is one session today; a pipeline of agents later).
+    runs: dict[str, list[dict]] = {}
+    for n in nodes:
+        if n["run"]:
+            runs.setdefault(n["job"] + "/" + n["run"], []).append(n)
+    for rs in runs.values():
+        rs.sort(key=lambda n: n["date"] + n["time"])
+        edges += [{"from": a["sid"], "to": b["sid"], "kind": "run", "label": f"{b['job']} · run"}
+                  for a, b in zip(rs, rs[1:])]
     # A session that named another on purpose. Lineage already says more, so it wins for a pair.
     kin = {frozenset((e["from"], e["to"])) for e in edges}
     for n in nodes:
@@ -929,6 +940,77 @@ def transcript(r: sj.Roots, arch: Archive, sid8: str, fmt: str) -> dict:
                        max_chars=TRANSCRIPT_MAX, r=r)
 
 
+# ── jobs: scheduled runs (bin/sj-job.sh) ──────────────────────────────────────────────────────
+JOB_RUNS = 30             # runs shown per job, newest first
+
+
+def _job_specs(r: sj.Roots) -> dict[str, dict]:
+    """The specs in the data repo, read the way the runner reads them (bin/sj-job.py)."""
+    out: dict[str, dict] = {}
+    d = r.data / "jobs" if r.data else None
+    if not (d and d.is_dir()):
+        return out
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sj_job", APP / "bin" / "sj-job.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    except (OSError, ImportError, SyntaxError):
+        return out
+    for f in sorted(d.glob("*.toml")):
+        try:
+            s, errs = mod.spec(f)
+        except Exception as e:  # a spec that does not read is shown, not fatal
+            s, errs = {"name": f.stem}, [str(e)]
+        out[f.stem] = {**s, "errors": errs}
+    return out
+
+
+def _next_due(name: str) -> str:
+    """The timer's next elapse, on the host that runs it (asked only there)."""
+    try:
+        out = subprocess.run(["systemctl", "--user", "show", f"scrubjay-job-{name}.timer",
+                              "-p", "NextElapseUSecRealtime", "--value"],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return "" if out in ("", "n/a") else out
+
+
+def jobs(st: "State") -> dict:
+    """Every job and its last runs, from the run records: the archive's copy of every host's, and this
+    machine's own (a record not relayed yet is still a run)."""
+    here = os.environ.get("SCRUBJAY_HOST", "")
+    specs = _job_specs(st.r)
+    recs: dict[str, dict[str, dict]] = {}
+    places = [st.r.chats.glob("*/jobs/*/*.run")] if st.r.chats else []
+    places.append((st.run_dir / "jobs").glob("*/*.run"))
+    for it in places:
+        for f in it:
+            try:
+                rec = json.loads(f.read_text(errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(rec, dict) and rec.get("run"):
+                recs.setdefault(rec.get("job") or f.parent.name, {})[rec["run"]] = rec
+    out = []
+    for name in sorted(set(specs) | set(recs)):
+        s = specs.get(name, {})
+        runs = sorted(recs.get(name, {}).values(), key=lambda x: x.get("start", ""), reverse=True)[:JOB_RUNS]
+        out.append({
+            "name": name, "spec": {k: s.get(k) for k in ("host", "cwd", "when", "model", "effort", "timeout",
+                                                         "prompt", "enabled", "description")} if s else None,
+            "errors": s.get("errors", []) if s else ["no spec in the data repo (removed?)"],
+            "next": _next_due(name) if s and s.get("host") == here else "",
+            "runs": [{"run": x.get("run"), "status": x.get("status"), "reason": x.get("reason", ""),
+                      "trigger": x.get("trigger"), "host": x.get("host"), "start": x.get("start"),
+                      "end": x.get("end"), "sessions": x.get("sessions", []),
+                      "result": (x.get("result") or "")[:600], "denied": x.get("denied", [])[:20],
+                      "cost_usd": x.get("cost_usd")} for x in runs],
+        })
+    return {"jobs": out, "host": here}
+
+
 # ── the server ────────────────────────────────────────────────────────────────────────────────
 
 class State:
@@ -939,7 +1021,8 @@ class State:
         self.acts = Activity(r, cache.with_name("view-activity.json") if cache else Path(os.devnull))
         self.last = time.time()
         self.server: ThreadingHTTPServer | None = None
-        self.live_dir = Path(os.environ.get("SCRUBJAY_RUN_DIR") or Path.home() / ".scrubjay" / "run") / "live"
+        self.run_dir = Path(os.environ.get("SCRUBJAY_RUN_DIR") or Path.home() / ".scrubjay" / "run")
+        self.live_dir = self.run_dir / "live"
         self.live_lock = threading.Lock()
         self.live_at = self.touched_at = 0.0
         self.live_now: dict[str, dict] = {}
@@ -994,6 +1077,8 @@ def handler_for(st: State):
             if method == "GET" and u.path == "/api/artefact":
                 a = artefact(st, (q.get("id") or [""])[0])
                 return self._json(a) if a else self._json({"error": "no such artefact"}, 404)
+            if method == "GET" and u.path == "/api/jobs":
+                return self._json(jobs(st))
             if method == "GET" and u.path == "/api/loose":
                 return self._json(loose(st))
             if method == "GET" and u.path == "/api/session":

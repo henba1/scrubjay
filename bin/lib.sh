@@ -493,6 +493,19 @@ sj_record_memory_sync() {  # sj_record_memory_sync <ok|fail|skip> <pull|push> <r
 # inherit the variable, so a step finished in a backgrounded child lands as it finishes; lines
 # are short single writes in append mode, so concurrent children do not interleave.
 # SCRUBJAY_PROGRESS unset → every call here is a no-op.
+# sj_quiet_minutes <H[:MM]> — minutes after midnight, or fail on anything else (SCRUBJAY_QUIET_HOURS)
+sj_quiet_minutes() {
+  local h m
+  case "$1" in
+    [0-9]|[0-9][0-9]) h="$1"; m=0 ;;
+    [0-9]:[0-5][0-9]|[0-9][0-9]:[0-5][0-9]) h="${1%%:*}"; m="${1#*:}" ;;
+    *) return 1 ;;
+  esac
+  h=$((10#$h)); m=$((10#$m))
+  [ "$h" -le 24 ] || return 1
+  printf '%s' $(( (h * 60 + m) % 1440 ))
+}
+
 sj_progress_dir() { printf '%s' "${SCRUBJAY_RUN_DIR:-$HOME/.scrubjay/run}"; }
 sj_progress_begin() {  # sj_progress_begin <op> [label]   (exports SCRUBJAY_PROGRESS)
   local d; d="$(sj_progress_dir)"
@@ -629,6 +642,20 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
   # Topic: the caller's (an /sjlog essence) wins; an earlier essence is kept.
   if [ -n "$topic" ]; then essence=" | essence=1"
   else case "$last" in *' | essence=1'*) topic="$prevtopic"; essence=" | essence=1" ;; esac; fi
+  # A scheduled job run (bin/sj-job.sh sets SCRUBJAY_JOB/_RUN/_TRIGGER for its agent) is titled by
+  # the job and the day: its prompt is the same every run, and a model title per run says nothing.
+  # Only the run's own session (SCRUBJAY_JOB_SESSION): its SessionStart reconciles OTHER sessions
+  # with the same env, and those are no part of the run. Kept from an earlier row otherwise.
+  local job="" jrun="" jtrig=""
+  if [ -n "${SCRUBJAY_JOB:-}" ] && [ "${SCRUBJAY_JOB_SESSION:-}" = "$sid" ]; then
+    job="$SCRUBJAY_JOB" jrun="${SCRUBJAY_RUN:-}" jtrig="${SCRUBJAY_TRIGGER:-}"
+  else
+    job="$(printf '%s' "$last" | grep -o ' | job=[^ |]*' | tail -n 1)"; job="${job#* | job=}"
+    jrun="$(printf '%s' "$last" | grep -o ' | run=[^ |]*' | tail -n 1)"; jrun="${jrun#* | run=}"
+    jtrig="$(printf '%s' "$last" | grep -o ' | trigger=[^ |]*' | tail -n 1)"; jtrig="${jtrig#* | trigger=}"
+  fi
+  case "$job$jrun$jtrig" in *[!0-9A-Za-z_.-]*) job="" jrun="" jtrig="" ;; esac
+  [ -z "$topic" ] && [ -n "$job" ] && topic="$job · ${ts%% *}"
   # Else, on a refresh, a small model's title — billed only for prompts it has not titled yet.
   local prompts n
   if [ -z "$topic" ] && [ "$mode" = refresh ] && [ "$harness" = claude ] \
@@ -688,7 +715,7 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
   # for a later pass — the readers already tolerate trailing fields they don't know.
   line="$(printf '%s | %s | %s | "%s" | session=%s | harness=%s | model=%s | turns=%s | size=%s%s' \
     "$ts" "$host" "$cwd" "$topic" "$sid" "$harness" "$model" "$turns" "$size$aimark$essence" \
-    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${summary:+ | summary=$summary}")"
+    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${job:+ | job=$job | run=$jrun | trigger=$jtrig}${summary:+ | summary=$summary}")"
   [ "$line" = "$last" ] && return 1        # nothing moved: nothing to push either
   printf '%s\n' "$line" >> "$log"
   [ -n "$mark" ] && sj_resume_done "$sid" "$harness" "$cwd"
@@ -717,21 +744,40 @@ sj_session_last_reply() {  # sj_session_last_reply <transcript.jsonl>
     | tail -c 1500
 }
 
-# Which tmux pane a process runs in, and whether anyone is looking at it: bin/sj-reap.sh (never reap
-# an attached agent) and bin/sj-notify.sh (push to the phone only when nobody is). SJ_KEEP_TMUX names
-# the tmux binary, which tests point at a stub.
-sj_tmux_panes() {  # TSV <pane_pid> <pane_id> <session> <attached clients>
-  local t="${SJ_KEEP_TMUX:-tmux}"
-  sj_has "$t" || return 0
-  "$t" list-panes -a -F "#{pane_pid}$(printf '\t')#{pane_id}$(printf '\t')#{session_name}$(printf '\t')#{session_attached}" 2>/dev/null
+# Where kept agents live: the keeper (bin/keepers/<SCRUBJAY_KEEPER>.sh, default tmux; contract in
+# bin/keepers/README.md). sj-reap (never reap an attached agent), sj-notify (push only when nobody is
+# looking) and sj (attach, resume, the login offer) go through it rather than through tmux.
+sj_keeper() { printf '%s' "${SCRUBJAY_KEEPER:-tmux}"; }
+
+# sj_load_keeper — define the sjk_* functions of this machine's keeper. An unknown one is said once and
+# replaced by the none keeper (bin/keepers/none.sh), returning 1: its callers still have every sjk_*,
+# so only what needs a keeper (attach, reap) stops.
+sj_load_keeper() {
+  local k f
+  k="$(sj_keeper)"
+  [ "${_SJ_KEEPER_LOADED:-}" = "$k" ] && return 0
+  [ "${_SJ_KEEPER_LOADED:-}" = "none:$k" ] && return 1
+  f="$(sj_app)/bin/keepers/$k.sh"
+  if [ ! -f "$f" ]; then
+    echo "scrubjay: unknown keeper '$k' (no $f): agents are kept nowhere — check SCRUBJAY_KEEPER" >&2
+    # shellcheck source=bin/keepers/none.sh
+    . "$(sj_app)/bin/keepers/none.sh"
+    _SJ_KEEPER_LOADED="none:$k"
+    return 1
+  fi
+  # shellcheck source=/dev/null  # keeper chosen at runtime; see bin/keepers/<keeper>.sh
+  . "$f"
+  _SJ_KEEPER_LOADED="$k"
 }
 
-sj_tmux_pane_of() {  # sj_tmux_pane_of <pid> [panes-tsv] — the pane line whose process is <pid> or an ancestor
-  local p="$1" panes line
-  if [ $# -ge 2 ]; then panes="$2"; else panes="$(sj_tmux_panes)"; fi
+# sj_keeper_place_of <pid> [places-tsv] — the place line (sjk_places) whose root is <pid> or an ancestor
+sj_keeper_place_of() {
+  local p="$1" places line
+  sj_load_keeper 2>/dev/null
+  if [ $# -ge 2 ]; then places="$2"; else places="$(sjk_places)"; fi
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null || return 1
-    line="$(awk -F '\t' -v p="$p" '$1 == p {print; exit}' <<<"$panes")"
+    line="$(awk -F '\t' -v p="$p" '$1 == p {print; exit}' <<<"$places")"
     [ -n "$line" ] && { printf '%s' "$line"; return 0; }
     p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
   done
@@ -970,4 +1016,18 @@ sj_archive_copy() {  # sj_archive_copy <root> <relpath> <dst>
   if   [ -d "$real_src" ]; then mkdir -p "$dst" && cp -a "$real_src/." "$dst/"
   elif [ -f "$real_src" ]; then mkdir -p "$(dirname "$dst")" && cp -f "$real_src" "$dst"
   else return 1; fi
+}
+
+# ---- jobs: scheduled agent runs (bin/sj-job.sh, docs/jobs.md) ----------------------------------
+# Specs are authored config, so they live in the data repo and reach every host; each names the one
+# host that runs it. Runs are records, so they live machine-locally under the run dir and travel
+# with the transcripts: <archive>/<host>/jobs/<job>/<run-id>.run (JSON), .stream beside it. Never
+# `.json`: the archive walkers would take a run record for a transcript.
+sj_jobs_dir() { local d; d="$(sj_data 2>/dev/null)" || return 1; printf '%s/jobs' "$d"; }
+sj_runs_dir() { printf '%s/jobs' "$(sj_progress_dir)"; }
+sj_job_get() {  # sj_job_get <name> — the spec as JSON (bin/sj-job.py spec); errors on stderr
+  local f; f="$(sj_jobs_dir)/$1.toml"
+  case "$1" in ''|*/*|.*) echo "sj: '$1' is not a job name" >&2; return 2 ;; esac
+  [ -f "$f" ] || { echo "sj: no job '$1' ($(sj_pretty_path "$f"))" >&2; return 1; }
+  python3 "$(sj_app)/bin/sj-job.py" spec "$f"
 }

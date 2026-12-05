@@ -404,29 +404,81 @@ if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_NOTIFY' "$CFG"; then
 fi
 
 # ---- 7g) a push to the phone when an agent waits and nobody is attached --------------------------
-# bin/sj-notify.sh, through the user's own ntfy server. Asked once: any SCRUBJAY_NTFY line, the
-# commented example included, means it was. Preset SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC to answer
-# it unattended. The topic is a capability (whoever knows it reads and publishes), so it goes to this
-# machine's config alone, is read without echo, and is never printed.
-if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_NTFY' "$CFG"; then
+# bin/sj-notify.sh setup, through the user's own ntfy server. Asked once: any SCRUBJAY_NTFY line, the
+# commented example included, means it was — unless SCRUBJAY_NTFY_URL is preset and the config has no
+# live URL yet, which is how an agent turns it on later. Preset SCRUBJAY_NTFY_URL to answer it
+# unattended; the topic is then random (or a preset SCRUBJAY_NTFY_TOPIC). The topic is a capability
+# (whoever knows it reads and publishes), so it is read without echo, passed in the environment, and
+# never printed.
+# shellcheck disable=SC2016  # a literal ${ in the grep pattern
+if [ -f "$CFG" ] && { ! grep -q 'SCRUBJAY_NTFY' "$CFG" ||
+     { [ -n "${SCRUBJAY_NTFY_URL:-}" ] && ! grep -q '^: "${SCRUBJAY_NTFY_URL:=' "$CFG"; }; }; then
   _ntfy_url="${SCRUBJAY_NTFY_URL:-}"; _ntfy_topic="${SCRUBJAY_NTFY_TOPIC:-}"
   if [ -z "$_ntfy_url" ] && [ -t 0 ] && confirm "push to your phone (ntfy) when an agent waits for you and nobody is attached?" N; then
     read -r -p "  ntfy server URL (e.g. http://192.168.1.10:8080): " _ntfy_url || _ntfy_url=""
-    if [ -n "$_ntfy_url" ]; then read -r -s -p "  topic (hidden): " _ntfy_topic || _ntfy_topic=""; echo; fi
+    if [ -n "$_ntfy_url" ]; then
+      read -r -s -p "  topic (hidden; Enter for a random one, which is best): " _ntfy_topic || _ntfy_topic=""; echo
+    fi
   fi
-  # Written into a `: "${VAR:=…}"` line the config sources, so nothing that could end the quotes.
-  case "$_ntfy_url" in http://*|https://*) case "$_ntfy_url" in *[\"\'\`\$\\\ ]*) _ntfy_url="" ;; esac ;; *) _ntfy_url="" ;; esac
-  case "$_ntfy_topic" in ''|*[!A-Za-z0-9_-]*) _ntfy_topic="" ;; esac
-  if [ -n "$_ntfy_url" ] && [ -n "$_ntfy_topic" ]; then
-    # shellcheck disable=SC2016  # the config's own ${VAR:=…} form, written as it is
-    printf ': "${SCRUBJAY_NTFY_URL:=%s}"\n: "${SCRUBJAY_NTFY_TOPIC:=%s}"\n' "$_ntfy_url" "$_ntfy_topic" >> "$CFG"
-    chmod 600 "$CFG" 2>/dev/null
+  if [ -n "$_ntfy_url" ] && SCRUBJAY_NTFY_TOPIC="$_ntfy_topic" bash "$APP/bin/sj-notify.sh" setup "$_ntfy_url"; then
     ok "agents push to your phone when they wait and nobody is attached (SCRUBJAY_PUSH=detached)"
-    info "Check it: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh test-push. The phone has to reach the server: one behind a VPN needs the VPN always on"
-  else
+  elif ! grep -q 'SCRUBJAY_NTFY' "$CFG"; then
     # shellcheck disable=SC2016
     printf '# phone push (bin/sj-notify.sh, docs: day-to-day, Push to your phone): uncomment, with your ntfy\n# server and a topic of your own — whoever knows the topic can read and send your pushes.\n# : "${SCRUBJAY_NTFY_URL:=http://ntfy.example:8080}"\n# : "${SCRUBJAY_NTFY_TOPIC:=<a-long-random-topic>}"\n# : "${SCRUBJAY_NTFY_TOKEN:=<an ntfy access token, if the server wants one>}"\n' >> "$CFG"
-    info "No phone push. Later: the commented SCRUBJAY_NTFY_* lines in $(sj_pretty_path "$CFG")"
+    info "No phone push. Later: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh setup <ntfy-url>"
+  fi
+fi
+
+# ---- 7h) Claude Remote Control for kept sessions ---------------------------------------------------
+# bin/sj-keep.sh adds --remote-control to a kept Claude session, and a push opens it in the Claude
+# app. Asked once, and only where Claude is a harness and sessions are kept. Default no: it lets
+# whoever is in the claude.ai account steer these agents. Preset SCRUBJAY_CLAUDE_RC (on|off).
+if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_CLAUDE_RC' "$CFG" && grep -Eq 'SCRUBJAY_KEEP:=(ssh|always)' "$CFG" &&
+   { [ -z "${SCRUBJAY_HARNESSES:-}" ] || [[ " $SCRUBJAY_HARNESSES " == *" claude "* ]]; }; then
+  case "${SCRUBJAY_CLAUDE_RC:-}" in
+    on|off) _rc="$SCRUBJAY_CLAUDE_RC" ;;
+    *) info "Remote Control puts kept Claude sessions in the Claude app (read, answer prompts, steer)."
+       info "Whoever gets into your claude.ai account can then steer them: turn on Trusted Devices there."
+       if [ -t 0 ] && confirm "Remote Control for Claude sessions kept in tmux?" N; then _rc=on; else _rc=off; fi ;;
+  esac
+  echo ": \"\${SCRUBJAY_CLAUDE_RC:=$_rc}\"" >> "$CFG"
+  if [ "$_rc" = on ]; then ok "kept Claude sessions get Remote Control (SCRUBJAY_CLAUDE_RC=on); a push opens them in the Claude app"
+  else info "No Remote Control. Later: SCRUBJAY_CLAUDE_RC=on in $(sj_pretty_path "$CFG")"; fi
+fi
+
+# ---- 7i) the push's Terminal link: this host in the phone's SSH app --------------------------------
+# Asked once, where the push is on. Preset SCRUBJAY_PUSH_SSH_URL to answer it unattended.
+# shellcheck disable=SC2016  # a literal ${ in the grep pattern
+if [ -f "$CFG" ] && grep -q '^: "${SCRUBJAY_NTFY_URL:=' "$CFG" && ! grep -q 'SCRUBJAY_PUSH_SSH_URL' "$CFG"; then
+  _ssh="${SCRUBJAY_PUSH_SSH_URL:-}"
+  if [ -z "$_ssh" ] && [ -t 0 ]; then
+    read -r -p "  link your phone's SSH app opens for this host, e.g. ssh://$(id -un)@10.0.0.5:22 (Enter for none): " _ssh || _ssh=""
+  fi
+  case "$_ssh" in *[\"\'\`\$\\\ ]*) _ssh="" ;; [a-z]*://?*) ;; *) _ssh="" ;; esac
+  if [ -n "$_ssh" ]; then
+    echo ": \"\${SCRUBJAY_PUSH_SSH_URL:=$_ssh}\"" >> "$CFG"
+    ok "a push opens this host in your SSH app; check it: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh test-push"
+  else
+    # shellcheck disable=SC2016
+    printf '# : "${SCRUBJAY_PUSH_SSH_URL:=ssh://user@host:22}"   # a push opens this host in the phone'"'"'s SSH app\n' >> "$CFG"
+  fi
+fi
+
+# ---- 7j) quiet hours: no bell and no push at night ------------------------------------------------
+# Asked once, where a bell or a push is on. Preset SCRUBJAY_QUIET_HOURS (e.g. 22:00-07:00) to answer it
+# unattended; "none" or an empty answer leaves a commented example.
+if [ -f "$CFG" ] && ! grep -q 'SCRUBJAY_QUIET_HOURS' "$CFG" &&
+   grep -Eq '^: "\$\{SCRUBJAY_(NOTIFY:=on|NTFY_URL:=)' "$CFG"; then
+  _quiet="${SCRUBJAY_QUIET_HOURS:-}"
+  if [ -z "$_quiet" ] && [ -t 0 ]; then
+    read -r -p "  quiet hours, no bell or push in them (e.g. 22:00-07:00, Enter for none): " _quiet || _quiet=""
+  fi
+  if [[ "$_quiet" == *-* ]] && sj_quiet_minutes "${_quiet%%-*}" >/dev/null && sj_quiet_minutes "${_quiet#*-}" >/dev/null; then
+    echo ": \"\${SCRUBJAY_QUIET_HOURS:=$_quiet}\"" >> "$CFG"
+    ok "quiet from ${_quiet%%-*} to ${_quiet#*-}: no bell, no push"
+  else
+    # shellcheck disable=SC2016
+    printf '# : "${SCRUBJAY_QUIET_HOURS:=22:00-07:00}"   # no bell and no push in this window\n' >> "$CFG"
   fi
 fi
 

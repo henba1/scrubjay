@@ -35,7 +35,7 @@ APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # The section list is the contract: `--list` prints it, the arg parser validates against it, and
 # adding a check means adding a `doctor_<name>` function and one line here.
-SECTIONS="config data memory relay harnesses sessions outcomes"
+SECTIONS="config data memory relay harnesses sessions jobs outcomes"
 section_desc() {
   case "$1" in
     config)    printf 'host name, backend value, config file' ;;
@@ -44,6 +44,7 @@ section_desc() {
     relay)     printf 'the transcript relay for this backend is reachable' ;;
     harnesses) printf 'each configured harness has an adapter and a config dir; shell integration, keep' ;;
     sessions)  printf 'sessions on this disk that never reached the catalogue' ;;
+    jobs)      printf "this host's jobs: spec reads, timer installed, linger on, last run" ;;
     outcomes)  printf 'what the last ship / memory sync actually did' ;;
   esac
 }
@@ -286,6 +287,15 @@ doctor_harnesses() {
     off) note "notify: off — for a bell when an agent finishes a turn: set SCRUBJAY_NOTIFY=on in ~/.config/scrubjay/config" ;;
     *)   bad "SCRUBJAY_NOTIFY='$SCRUBJAY_NOTIFY' is not on or off" "set SCRUBJAY_NOTIFY=on or off in ~/.config/scrubjay/config" ;;
   esac
+  # Quiet hours: no bell and no push in the window (bin/sj-notify.sh).
+  if [ -n "${SCRUBJAY_QUIET_HOURS:-}" ]; then
+    local q="$SCRUBJAY_QUIET_HOURS"
+    if [[ "$q" == *-* ]] && sj_quiet_minutes "${q%%-*}" >/dev/null && sj_quiet_minutes "${q#*-}" >/dev/null; then
+      ok "quiet hours: no bell and no push from ${q%%-*} to ${q#*-}"
+    else
+      bad "quiet hours: SCRUBJAY_QUIET_HOURS='$q' is not a window like 22:00-07:00, so it is ignored" "set e.g. SCRUBJAY_QUIET_HOURS=22:00-07:00 in ~/.config/scrubjay/config"
+    fi
+  fi
   doctor_push
 }
 
@@ -296,7 +306,7 @@ doctor_push() {
   if [ -z "$url" ] && [ -z "$topic" ]; then
     case "${SCRUBJAY_PUSH:-}" in
       detached|always) bad "push: SCRUBJAY_PUSH=$SCRUBJAY_PUSH but no server" "set SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC in ~/.config/scrubjay/config" ;;
-      *) note "push: off — for a phone push when an agent waits and nobody is attached: set SCRUBJAY_NTFY_URL and SCRUBJAY_NTFY_TOPIC (docs: day-to-day, Push to your phone)" ;;
+      *) note "push: off — for a phone push when an agent waits and nobody is attached: bash $(sj_pretty_path "$APP")/bin/sj-notify.sh setup <ntfy-url> (docs: day-to-day, Push to your phone)" ;;
     esac
     return 0
   fi
@@ -328,6 +338,13 @@ doctor_push() {
   case "$last" in
     *" fail "*) note "push: the last push ($(echo "$last" | cut -d' ' -f3), $(sj_epoch_stamp "${last%% *}")) did not reach the server" ;;
   esac
+  # What a tap on the push opens (bin/sj-notify.sh): the Claude app for a Remote Control session, else
+  # the SSH app.
+  local tap=""
+  [ "${SCRUBJAY_CLAUDE_RC:-off}" = on ] && tap="kept Claude sessions in the Claude app (Remote Control)"
+  if [ -n "${SCRUBJAY_PUSH_SSH_URL:-}" ]; then tap="${tap:+$tap, }this host in your SSH app"; fi
+  if [ -n "$tap" ]; then note "push: a tap opens $tap"
+  else note "push: a tap opens only the ntfy app — for your SSH app: SCRUBJAY_PUSH_SSH_URL=ssh://user@host:22 in ~/.config/scrubjay/config"; fi
   return 0
 }
 
@@ -358,6 +375,36 @@ doctor_sessions() {
     note "$n session(s) on this disk are not in the catalogue (they ended without a clean exit)"
     printf '%s\n' "$out" | sed -n '2,6p' | sed 's/^/    /'
     note "the next session reconciles them automatically; or now: bin/sj-reconcile.sh --all"
+  fi
+}
+
+doctor_jobs() {
+  head_ "jobs"
+  local here n s r st units any=0 sc="${SJ_JOB_SYSTEMCTL:-systemctl}" tmp
+  tmp="$(mktemp)" || return 0   # the spec's errors, apart from the JSON a good one prints
+  here="$(sj_host)"; units="${SJ_JOB_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+  for f in "$(sj_jobs_dir 2>/dev/null)"/*.toml; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .toml)"
+    if ! s="$(sj_job_get "$n" 2>"$tmp")"; then bad "job $n: the spec does not read: $(head -n 1 "$tmp")" "fix $(sj_pretty_path "$f")"; continue; fi
+    [ "$(printf '%s' "$s" | jq -r .host)" = "$here" ] || continue
+    any=1
+    if [ "$(printf '%s' "$s" | jq -r .enabled)" != true ]; then note "job $n: disabled in its spec"; continue; fi
+    if [ ! -f "$units/scrubjay-job-$n.timer" ]; then bad "job $n: no timer installed" "sj job install"; continue; fi
+    if sj_has "$sc" && ! "$sc" --user is-enabled "scrubjay-job-$n.timer" >/dev/null 2>&1; then
+      bad "job $n: its timer is not enabled" "sj job enable $n"
+    else ok "job $n: timer installed ($(printf '%s' "$s" | jq -r .when))"; fi
+    r=""; for x in "$(sj_runs_dir)/$n"/*.run; do [ -f "$x" ] && r="$x"; done
+    if [ -z "$r" ]; then note "job $n: no run yet"
+    else
+      st="$(jq -r '"\(.status) \(.start)\(if .reason != "" then " · " + .reason else "" end)"' "$r" 2>/dev/null)"
+      case "$st" in ok*|skipped*) ok "job $n: last run $st" ;; *) bad "job $n: last run $st" "sj job log $n" ;; esac
+    fi
+  done
+  rm -f "$tmp"
+  if [ "$any" = 0 ]; then note "no jobs run on $here"; return 0; fi
+  if sj_has loginctl && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
+    bad "linger is off: timers do not fire after a reboot until you log in" "sudo loginctl enable-linger $(id -un)"
   fi
 }
 
