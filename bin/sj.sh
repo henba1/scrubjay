@@ -523,14 +523,32 @@ cmd_offer() {
     if [ "$n" = 1 ]; then printf 'scrubjay: %s · %s %s (push %s)\n' "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2
     else printf '  %d) %s · %s %s (push %s)\n' "$i" "$proj" "${sid:0:8}" "$what" "$(stamp "$ts")" >&2; fi
   done <<<"$rows"
-  if [ "$n" = 1 ]; then printf 'attach? [Y/n] ' >&2; pick=1
-  else printf 'scrubjay: attach which? [1-%d, Enter = 1, n = none] ' "$n" >&2; pick=""; fi
-  ans=""; read -r ans || ans=n
-  case "$ans" in
-    ''|y|Y|yes) pick="${pick:-1}" ;;
-    *[!0-9]*) return 0 ;;
-    *) if [ "$n" -gt 1 ] && [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then pick="$ans"; else return 0; fi ;;
-  esac
+  # Throw away what is already waiting on the terminal: at a login that is the terminal's own
+  # answers to queries made by the shell's startup (Termius sends some), not the person's answer.
+  if [ -t 0 ]; then sleep 0.2; while read -r -s -t 0.2 -n 256 _; do :; done 2>/dev/null; fi
+  local tries=0 noise=0 q
+  if [ "$n" = 1 ]; then q='attach? [Y/n] '; pick=1
+  else q="scrubjay: attach which? [1-$n, Enter = 1, n = none] "; pick=""; fi
+  while :; do
+    printf '%s' "$q" >&2
+    ans=""; read -r ans || return 0
+    # A line no person types here (long, or with quotes, braces or control characters) is the
+    # terminal talking — Termius sends its shell integration after the first prompt it sees.
+    # Skip it without using up a try, let the rest of it arrive, and ask again.
+    if [ "${#ans}" -gt 8 ] || case "$ans" in *[\{\}\"\'[:cntrl:]]*) true ;; *) false ;; esac; then
+      noise=$((noise + 1)); [ "$noise" -lt 200 ] || return 0
+      if [ -t 0 ]; then while read -r -s -t 0.3 -n 4096 _; do :; done 2>/dev/null; fi
+      printf '\n' >&2; continue
+    fi
+    case "$ans" in
+      ''|y|Y|yes) pick="${pick:-1}"; break ;;
+      n|N|no) return 0 ;;
+      *[!0-9]*) ;;
+      *) if [ "$ans" -ge 1 ] && [ "$ans" -le "$n" ]; then pick="$ans"; break; fi ;;
+    esac
+    # Not an answer: ask again rather than give up silently (three times, then leave it).
+    tries=$((tries + 1)); [ "$tries" -lt 3 ] || return 0
+  done
   session="$(printf '%s\n' "$rows" | sed -n "${pick}p" | cut -f4)"
   [ -n "$session" ] && sjk_attach "$session"
 }
