@@ -16,3 +16,8 @@ sjk_attach_hint() { printf 'no keeper on this host'; }
 sjk_capture() { :; }
 sjk_close() { return 1; }
 sjk_strays() { :; }
+sjk_inside() { return 1; }
+sjk_groups() { :; }
+sjk_group_name() { printf '%s' "$1"; }
+sjk_start() { return 1; }
+sjk_detach_keys() { printf '-'; }

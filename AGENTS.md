@@ -63,9 +63,11 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   Registered by `bin/claude-sync.sh`. Tests: `tests/test_dupe_guard.sh`.
 - `bin/keepers/<keeper>.sh` — **the keeper seam**: where a kept agent lives, and how sj finds, attaches
   to, reads and closes it (`sjk_*`; contract in `bin/keepers/README.md`). `SCRUBJAY_KEEPER` picks one
-  (default `tmux`, whose agents `bin/sj-keep.sh` starts). `bin/sj.sh`, `bin/sj-reap.sh`,
-  `bin/sj-notify.sh` and `hooks/dupe-guard.sh` go through it; the tmux status bar and popup picker stay
-  tmux's own interface. Tests: `tests/test_keeper.sh`.
+  (default `tmux`; `hc`, herdr-core terminals, is experimental). `bin/sj-keep.sh` starts agents through it
+  (`sjk_start`); `bin/sj.sh`, `bin/sj-reap.sh`, `bin/sj-notify.sh` and `hooks/dupe-guard.sh` find them
+  through it; the tmux status bar and popup picker stay tmux's own interface. Under hc, `sj-keep.sh
+  announce` tells hc how to resume the conversation after a lost core (OSC 7577), and `bin/sj-live.sh`
+  labels the terminal (`sj.sid`, `sj.state`). Tests: `tests/test_keeper.sh`, `tests/test_keeper_hc.sh`.
 - `bin/sj-reap.sh` — the other half of keeping agents: stray ones (detached and idle 24 h, a duplicate
   copy of one conversation quiet 30 min, or idle 12 h under memory pressure) get their screen saved as
   `<sid>/reaped-*.txt` beside the transcript and are published, then stopped. A detached pane whose

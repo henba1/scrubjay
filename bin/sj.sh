@@ -329,10 +329,10 @@ remote_attach() {  # remote_attach <host> <sid> — never returns on success
 }
 
 # launch <cmd…> — run an agent the way the shell integration would: through sj-keep (so it lands in
-# tmux when SCRUBJAY_KEEP says so), but without its "attach instead?" question, which guesses by
-# folder where sj already looked by id. Never returns.
+# the keeper when SCRUBJAY_KEEP says so; sj-keep knows when this terminal already is one of its
+# places), but without its "attach instead?" question, where sj already looked by id. Never returns.
 launch() {
-  if [ -z "${TMUX:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+  if [ -t 0 ] && [ -t 1 ]; then
     exec bash "$APP/bin/sj-keep.sh" --as claude --force --no-offer -- "$@"
   fi
   exec "$@"
@@ -363,9 +363,9 @@ cmd_attach() {
   local want="${1:-}" rows sid hit host tmux att pid
   [ -n "$want" ] || { echo "usage: sj attach <tmux-name|sid|sid8>" >&2; return 2; }
   if sjk_has "$want"; then
-    say "attaching to tmux session '$want'"; sjk_attach "$want"
+    say "attaching to $(sj_keeper) session '$want'"; sjk_attach "$want"
   fi
-  is_sid "$want" || { say "no tmux session '$want' here, and it is not a session id"; return 1; }
+  is_sid "$want" || { say "no $(sj_keeper) session '$want' here, and it is not a session id"; return 1; }
   rows="$(collect)"
   sid="$(pick "$want" "$rows")" || return 2
   [ -n "$sid" ] || { say "no session matches '$want' (sj ls shows what runs where)"; return 1; }
@@ -376,7 +376,7 @@ cmd_attach() {
       say "${sid:0:8} runs here outside tmux (pid $pid), in the terminal it was started from: nothing to attach to."
       return 1
     fi
-    say "attaching to tmux session '$tmux'$([ "$att" = 1 ] && echo ', already attached elsewhere (tmux shares it)')"
+    say "attaching to $(sj_keeper) session '$tmux'$([ "$att" = 1 ] && echo ', already attached elsewhere (tmux shares it)')"
     sjk_attach "$tmux"
   fi
   hit="$(remote_live "$sid" "$rows")"
@@ -415,7 +415,7 @@ cmd_resume() {
     if [ -n "$hit" ]; then
       IFS="$TAB" read -r _ _ _ state _ tmux att _ pid <<<"$hit"
       if [ "$force" = 0 ] && [ "$tmux" != - ]; then
-        say "${sid:0:8} is still running here ($state), in tmux session '$tmux'$([ "$att" = 1 ] && echo ', attached elsewhere too')."
+        say "${sid:0:8} is still running here ($state), in $(sj_keeper) session '$tmux'$([ "$att" = 1 ] && echo ', attached elsewhere too')."
         say "attaching to it: a fresh resume would be a second copy, and the two would diverge."
         sjk_attach "$tmux"
       elif [ "$force" = 0 ]; then

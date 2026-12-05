@@ -11,6 +11,8 @@ sjk_bin() { printf '%s' "${SJ_KEEP_TMUX:-tmux}"; }
 
 sjk_available() { sj_has "$(sjk_bin)"; }
 
+sjk_inside() { [ -n "${TMUX:-}" ]; }   # this terminal is already in tmux
+
 # sjk_places — TSV <root pid> <place> <group> <attached clients>: every place an agent could run in.
 # For tmux, a place is a pane (%id) and its group the session holding it.
 sjk_places() {
@@ -63,3 +65,23 @@ sjk_strays() {
       printf '%s\t%s\t%s\t%s\n' "$pane" "$session" "$((now - ${act:-now}))" "$line"
     done | sort -t "$tab" -k3,3nr
 }
+
+# sjk_groups — TSV <created epoch> <group> <attached 0|1> <cwd>: this keeper's live sj-* groups
+sjk_groups() {
+  sjk_available || return 0
+  "$(sjk_bin)" list-sessions -F '#{session_created}	#{session_name}	#{?session_attached,1,0}	#{session_path}' 2>/dev/null |
+    awk -F '\t' '$2 ~ /^sj-/'
+}
+
+# sjk_group_name <name> — a group name tmux accepts (it reserves . and : in targets)
+sjk_group_name() { printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '-' | cut -c1-48; }
+
+# sjk_start <group> <attach 0|1> <harness> -- <argv…> — run argv in a new session of that name, in
+# this folder; with attach 1, on this terminal until the person detaches.
+sjk_start() {
+  local g="$1" attach="$2"; shift 3; [ "${1:-}" = -- ] && shift
+  if [ "$attach" = 1 ]; then "$(sjk_bin)" new-session -s "$g" -c "$PWD" "$@"
+  else "$(sjk_bin)" new-session -d -s "$g" -c "$PWD" "$@"; fi
+}
+
+sjk_detach_keys() { printf 'Ctrl-b d'; }

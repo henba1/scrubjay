@@ -69,6 +69,16 @@ if [ "$n" -gt 1 ]; then
 fi
 full="$sids"   # one id, or empty when neither knows it (sj-resume.sh still asks the archive)
 
+# --- a copy still running here, kept: attach to it. A second copy would diverge from it. ----------
+if [ -n "$full" ] && [ "${SJ_RESUME_FORCE:-0}" != 1 ]; then
+  group="$(bash "$APP/bin/sj.sh" where "$full" 2>/dev/null)"
+  if [ -n "$group" ]; then
+    say "${full:0:8} is still running here, in '$group': attaching to it instead of starting a second copy."
+    say "  (a second copy anyway: sj resume --force ${full:0:8})"
+    exec bash "$APP/bin/sj.sh" attach "$group"
+  fi
+fi
+
 # --- 2. already here? ----------------------------------------------------------------------------
 if [ -n "$full" ]; then
   here_dir="$(sjh_project_dir "$PWD")"
