@@ -647,6 +647,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#experimental-herdr-core-hc-instead-of-tmux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experimental: herdr-core (hc) instead of tmux
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1170,6 +1181,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#experimental-herdr-core-hc-instead-of-tmux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Experimental: herdr-core (hc) instead of tmux
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1513,6 +1535,31 @@ have enrolled can view or steer a session, and protect the email or Google/Apple
 with. It needs a claude.ai login (Pro or above) on the host; with an API key or a <code>setup-token</code>
 token, Claude starts the session without Remote Control. The conversation is also visible in
 claude.ai's session list.</p>
+<h3 id="experimental-herdr-core-hc-instead-of-tmux">Experimental: herdr-core (<code>hc</code>) instead of tmux<a class="headerlink" href="#experimental-herdr-core-hc-instead-of-tmux" title="Permanent link">&para;</a></h3>
+<p><code>SCRUBJAY_KEEPER=hc</code> keeps agents in terminals of <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>'s
+<code>hc</code> instead of tmux sessions. tmux then is only where you look: a launch from inside tmux still goes to
+hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nb">echo</span><span class="w"> </span><span class="s1">': "${SCRUBJAY_KEEPER:=hc}"'</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>~/.config/scrubjay/config
+</code></pre></div>
+<p>What changes:</p>
+<ul>
+<li><strong>One terminal per agent</strong>, named like the tmux sessions (<code>sj-claude-&lt;folder&gt;</code>, lower case), labelled
+  <code>sj.harness</code>, <code>sj.host</code>, and, from the session hooks, <code>sj.sid</code> and <code>sj.state</code> (<code>hc ls --label
+  sj.sid=&lt;id&gt;</code> finds a conversation).</li>
+<li><strong>It survives the hc core.</strong> Terminals are started with <code>--keep</code>. A small announcer beside the agent
+  tells hc which conversation it holds, so when the core is lost (killed, crashed, upgraded) hc starts
+  that conversation again with the harness's resume command, in its folder.</li>
+<li><strong>Attach with <code>sj attach &lt;name|sid8&gt;</code>.</strong> hc doesn't say who is attached, so <code>sj attach</code> marks the
+  terminal while you look; a push and the reaper treat a terminal marked that way as attached. A
+  plain <code>hc attach</code> is not seen. Detach with hc's detach key (<code>ctrl+\</code> by default; set
+  <code>detach_key = "ctrl+q"</code> in <code>~/.config/herdr-core/config.toml</code> where <code>\</code> needs AltGr). A terminal
+  whose agent has ended is reported, not shown.</li>
+<li><strong>One copy per conversation.</strong> <code>claude resume &lt;sid&gt;</code>, <code>claude --resume &lt;sid&gt;</code> and <code>sj resume</code> attach to
+  a copy that still runs in a kept terminal instead of starting a second one.</li>
+</ul>
+<p>Not yet: the tmux status bar and the <code>sj</code> picker don't follow an agent into hc, and Remote Control
+for kept Claude sessions stays tmux-only. Start the hc core from a plain shell (<code>hc server restart
+--fresh</code>), not from inside an agent: every terminal inherits the core's environment.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>It protects against the terminal going away, not the machine.</strong> A reboot, power cut or a
