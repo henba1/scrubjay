@@ -438,15 +438,7 @@ def _procs() -> dict[str, str]:
 
 
 def _leases(d: Path) -> list[dict]:
-    out = []
-    for f in d.glob("*.lease") if d.is_dir() else []:
-        try:
-            lease = json.loads(f.read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(lease, dict) and lease.get("sid"):
-            out.append(lease)
-    return out
+    return sj.read_leases(d)
 
 
 def _registries() -> list[tuple[str, str, str, int]]:
@@ -945,25 +937,8 @@ JOB_RUNS = 30             # runs shown per job, newest first
 
 
 def _job_specs(r: sj.Roots) -> dict[str, dict]:
-    """The specs in the data repo, read the way the runner reads them (bin/sj-job.py)."""
-    out: dict[str, dict] = {}
-    d = r.data / "jobs" if r.data else None
-    if not (d and d.is_dir()):
-        return out
-    try:
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("sj_job", APP / "bin" / "sj-job.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    except (OSError, ImportError, SyntaxError):
-        return out
-    for f in sorted(d.glob("*.toml")):
-        try:
-            s, errs = mod.spec(f)
-        except Exception as e:  # a spec that does not read is shown, not fatal
-            s, errs = {"name": f.stem}, [str(e)]
-        out[f.stem] = {**s, "errors": errs}
-    return out
+    """The specs in the data repo, read the way the runner reads them (sjmcp's job_specs)."""
+    return sj.job_specs(r)
 
 
 def _next_due(name: str) -> str:
@@ -982,17 +957,7 @@ def jobs(st: "State") -> dict:
     machine's own (a record not relayed yet is still a run)."""
     here = os.environ.get("SCRUBJAY_HOST", "")
     specs = _job_specs(st.r)
-    recs: dict[str, dict[str, dict]] = {}
-    places = [st.r.chats.glob("*/jobs/*/*.run")] if st.r.chats else []
-    places.append((st.run_dir / "jobs").glob("*/*.run"))
-    for it in places:
-        for f in it:
-            try:
-                rec = json.loads(f.read_text(errors="replace"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(rec, dict) and rec.get("run"):
-                recs.setdefault(rec.get("job") or f.parent.name, {})[rec["run"]] = rec
+    recs = sj.job_records(st.r, st.run_dir)
     out = []
     for name in sorted(set(specs) | set(recs)):
         s = specs.get(name, {})
