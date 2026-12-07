@@ -125,6 +125,35 @@ assert_contains "an unknown one" "$(go zzzz | jq -r .error)" "0 sessions match"
 out="$(cd "$W" && SJ_KEEP_TMUX="$SANDBOX/no-such-tmux" python3 "$PICK" --go "$C")"
 assert_contains "no tmux at all: still JSON, and names what is missing" "$(jq -r .error <<<"$out")" "could not go there on testhost (No such file or directory: $SANDBOX/no-such-tmux)"
 
+section "under hc: tmux only views — sj attach, in a tmux window of the terminal's name"
+{ printf 'K\thc\n'; cat "$SJ_PICK_ROWS"; } > "$SANDBOX/rows-hc.tsv"
+hplan() { (cd "$W" && SJ_PICK_ROWS="$SANDBOX/rows-hc.tsv" python3 "$PICK" --plan "$@"); }
+assert_eq "outside tmux: sj attach, here" "exec	bash	$RAPP/bin/sj.sh	attach	sj-claude-widget" "$(hplan "$A" | sed -n 2p)"
+assert_eq "inside tmux: a window of its name" "window	sj-claude-widget	bash	$RAPP/bin/sj.sh	attach	sj-claude-widget" \
+  "$(TMUX=/tmp/x,1,0 hplan "$A" | sed -n 2p)"
+assert_eq "without a K line it is tmux, as before" "switch	sj-claude-widget" "$(TMUX=/tmp/x,1,0 plan "$A" | sed -n 2p)"
+cat > "$SANDBOX/stubbin/faketmux-hc" <<'EOF2'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/tmux.calls"
+case "$1" in
+  list-clients) printf '300\t/dev/pts/9\n' ;;
+  list-windows) cat "$SANDBOX/tmux.windows" 2>/dev/null ;;
+  display) echo work ;;
+  new-window) echo @7 ;;
+esac
+EOF2
+chmod +x "$SANDBOX/stubbin/faketmux-hc"
+hgo() { (cd "$W" && SJ_PICK_ROWS="$SANDBOX/rows-hc.tsv" SJ_KEEP_TMUX="$SANDBOX/stubbin/faketmux-hc" python3 "$PICK" --go "$@"); }
+rm -f "$SANDBOX/tmux.calls" "$SANDBOX/tmux.windows"
+assert_eq "go: ok" true "$(hgo "$A" | jq -r .ok)"
+assert_contains "  …a new window in the client's session, running sj attach" "$(grep new-window "$SANDBOX/tmux.calls")" \
+  "new-window -d -P -F #{window_id} -t =work: -n sj-claude-widget bash $RAPP/bin/sj.sh attach sj-claude-widget"
+assert_contains "  …then the client goes there" "$(cat "$SANDBOX/tmux.calls")" "switch-client -c /dev/pts/9 -t =work ; select-window -t @7"
+rm -f "$SANDBOX/tmux.calls"; printf 'main\t@3\tsj-claude-widget\n' > "$SANDBOX/tmux.windows"
+hgo "$A" >/dev/null
+check "a window already showing it is reused" bash -c '! grep -q new-window "$1"' _ "$SANDBOX/tmux.calls"
+assert_contains "  …switched to" "$(cat "$SANDBOX/tmux.calls")" "switch-client -c /dev/pts/9 -t =main ; select-window -t @3"
+
 section "the panel: what tells sessions of one folder apart"
 said() { python3 -c 'import importlib.util, json, sys
 s = importlib.util.spec_from_file_location("p", sys.argv[1]); m = importlib.util.module_from_spec(s); sys.modules["p"] = m; s.loader.exec_module(m)

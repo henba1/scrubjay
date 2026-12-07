@@ -208,11 +208,13 @@ cmd_ls() {
 }
 
 # ── sj rows: what the picker reads ────────────────────────────────────────────────────────────────
+# K <keeper>                                                         where agents are kept here (first)
 # L <src> <host> <sid> <state> <ts> <tmux> <attached> <cwd> <pid>   collect's rows, reaped marked
 # C <ts> <host> <sid> <cwd> <topic> <harness> <summary>             the catalogue, newest first
 cmd_rows() {
   local gone src host sid state ts tmux att cwd pid
   gone="$(reaped | cut -f2)"
+  printf 'K\t%s\n' "$(sj_keeper)"   # where agents are kept here: the picker attaches accordingly
   while IFS="$TAB" read -r src host sid state ts tmux att cwd pid; do
     [ -n "$src" ] || continue
     [ "$src$state" = hereended ] && grep -qxF "$sid" <<<"$gone" && state=reaped

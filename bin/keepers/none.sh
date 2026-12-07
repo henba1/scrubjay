@@ -11,6 +11,7 @@ sjk_available() { return 1; }
 sjk_places() { :; }
 sjk_has() { return 1; }
 sjk_attached() { echo 0; }
+sjk_viewer() { return 1; }
 sjk_attach() { echo "scrubjay: no keeper here (SCRUBJAY_KEEPER=$(sj_keeper)): nothing to attach to" >&2; exit 1; }
 sjk_attach_hint() { printf 'no keeper on this host'; }
 sjk_capture() { :; }

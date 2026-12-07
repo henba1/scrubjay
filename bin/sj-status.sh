@@ -21,7 +21,8 @@
 # (a permission prompt). A session's project is its git repository, worktrees included, so a
 # session in a subfolder or another worktree of the repo is the same project; outside git it is the
 # folder. Where it runs comes from its process: a tmux pane (sj-claude-x:0.%3, which the menu can
-# switch to), GreyKnight's agent pane (gk) or another Neovim's (nvim), else nothing.
+# switch to), GreyKnight's agent pane (gk) or another Neovim's (nvim), else nothing. Under a keeper that
+# is not tmux (hc), the pane is the one whose `sj attach` shows the agent's terminal (sjk_viewer).
 #
 # Made for an OLED screen: black, dim, nothing static. The text drifts a cell every 2 minutes (0-5
 # cells) and its grey breathes a step a minute. SCRUBJAY_STATUS_DRIFT=off keeps it still;
@@ -83,7 +84,24 @@ where() {  # <pid> -> tmux:<target> | gk | nvim | -
     [ "${up:-0}" -gt 1 ] 2>/dev/null || break
     p="$up"
   done
-  printf -- '-'
+  viewed "$1" || printf -- '-'
+}
+
+# A keeper other than tmux holds its agents outside every pane (hc: a herdr-core terminal), and a pane
+# only shows one, through `sj attach`. PLACES: the keeper's places, read once by collect.
+PLACES=""
+viewed() {  # <agent pid> -> tmux:<target> of the pane that shows its place
+  [ -n "$PLACES" ] || return 1
+  local line place p
+  line="$(sj_keeper_place_of "$1" "$PLACES")" || return 1
+  IFS=$'\t' read -r _ place _ _ <<<"$line"
+  p="$(sjk_viewer "$place")" || return 1
+  for _ in 1 2 3 4 5 6; do
+    [ -n "${PANE[$p]:-}" ] && { printf 'tmux:%s' "${PANE[$p]}"; return 0; }
+    p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
+    [ "${p:-0}" -gt 1 ] 2>/dev/null || return 1
+  done
+  return 1
 }
 
 # ── a session's project: its git repository (worktrees are one), else its folder ─────────────────
@@ -109,6 +127,7 @@ project() {  # <cwd> -> fills PKEY/PNAME/PBRANCH[cwd]
 # seconds (default 8: one tmux refresh of 10 s); the menu always collects anew.
 collect() {
   local h sid pid st ts cwd lease lst lts
+  if [ "$(sj_keeper)" != tmux ]; then sj_load_keeper 2>/dev/null; PLACES="$(sjk_places 2>/dev/null)"; fi
   while IFS=$'\t' read -r h sid pid st ts cwd; do
     if [ -z "$sid" ] || [ "$st" = ended ]; then continue; fi
     # a permission prompt is the lease's to know (the harness's registry says busy or idle)

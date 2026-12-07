@@ -198,4 +198,10 @@ assert_contains "attaching" "$(calls)" "attach sj-claude-w"
 kill "$child" "$root" 2>/dev/null; wait 2>/dev/null
 rm -f "$CLAUDE_CONFIG_DIR/sessions/"*.json
 
+section "every hc call leaves the agent's session behind: a core it starts would hand it to every terminal"
+printf '#!/usr/bin/env bash\nenv | grep -E "^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_SESSION_ID|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_CONFIG_DIR|KEEP_ME)=" | cut -d= -f1 | sort | paste -sd " " -\n' > "$SANDBOX/stubbin/envhc"
+chmod +x "$SANDBOX/stubbin/envhc"
+assert_eq "agent variables stripped, the rest kept" "CLAUDE_CONFIG_DIR KEEP_ME" \
+  "$(CLAUDECODE=1 CLAUDE_PID=7 CLAUDE_CODE_SESSION_ID=s CLAUDE_CODE_MESSAGING_SOCKET=/x KEEP_ME=1 SJ_HC_BIN="$SANDBOX/stubbin/envhc" sj_hc ls)"
+
 finish
