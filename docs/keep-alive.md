@@ -308,6 +308,43 @@ What changes:
 
 Not yet: Remote Control for kept Claude sessions stays tmux-only.
 
+## Agents steering agents (`sj ctl`)
+
+One agent can look after others on the same machine, by **session id**, never by tmux pane:
+
+```sh
+sj ctl ls                                 # live agents here: id, state, where they are kept, folder
+sj ctl read <sid> [--lines N]             # its screen, or the last N lines of its history
+sj ctl wait <sid> [--timeout S]           # until it stops working (default 180 s)
+sj ctl send <sid> [--wait S] -- <text>    # a prompt, only while it is idle at its prompt
+sj ctl interrupt <sid>                    # its stop key
+sj ctl run [--cwd DIR] -- <prompt>        # a new kept Claude session, starting on the prompt
+sj stop <sid>                             # screen saved, session published, process stopped
+```
+
+`/sjctl` does the same from a session, and tells the agent the rules.
+
+- **A send is guarded.** It goes through hc's own guard (`hc send --if idle`, never `--force`): an
+  agent that is working or stopped at a permission prompt refuses it (exit 9), and a send waits while
+  a human is typing a draft into it. Sending and interrupting therefore need the hc keeper. Under
+  tmux they are refused, because `tmux send-keys` would type into a permission dialog as readily as
+  into a prompt.
+- **A permission prompt is a human's.** No `sj ctl` command answers one or changes an agent's mode.
+  Add these to `permissions.deny` in your data repo's `settings/settings.base.json` so the raw ways
+  in are closed too, and allow `sj ctl` itself so steering doesn't prompt:
+
+  ```json
+  "allow": ["Bash(sj ctl:*)", "Bash(sj stop:*)", "Bash(sj ls)", "Bash(hc ls:*)", "Bash(hc get:*)", "Bash(hc read:*)"],
+  "deny":  ["Bash(hc keys:*)", "Bash(hc send:*)", "Bash(hc interrupt:*)", "Bash(hc kill:*)", "Bash(hc machine:*)", "Bash(tmux send-keys:*)"]
+  ```
+
+  A deny wins over any allow. The rules are yours to add: scrubjay doesn't widen an agent's
+  permissions on its own.
+- **`sj stop` is the reaper's stop** (`sj-reap.sh stop`): the screen is saved beside the transcript,
+  the session is published, the process is stopped and its kept place closed. It refuses an agent
+  that is working or has someone attached, and an agent never stops, sends to or interrupts itself.
+- **This machine only.** An agent on another host is reached on that host.
+
 ## Limits
 
 - **It protects against the terminal going away, not the machine.** A reboot, power cut or a

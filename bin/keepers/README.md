@@ -39,9 +39,16 @@ Every keeper defines:
 | `sjk_group_name <name>` | the name made acceptable to the keeper |
 | `sjk_start <group> <attach 0|1> <harness> -- <argv…>` | run argv in a new group in this folder; with `1`, on this terminal until the person detaches |
 | `sjk_detach_keys` | how a person detaches, in words |
+| `sjk_send <place> <text> [wait-s]` | type a prompt and Enter, only into an idle agent; with a wait, until the turn it started ends. 0 sent, 9 refused, 3 not with this keeper |
+| `sjk_wait <place> <seconds>` | until it stops working (JSON state on stdout); 3 not with this keeper |
+| `sjk_interrupt <place>` | press its stop key; 3 not with this keeper |
 
 Built on them in `bin/lib.sh`: `sj_keeper_place_of <pid> [places]`, the place line of a process or of
 its nearest ancestor that is a place's root.
+
+`sjk_send`, `sjk_wait` and `sjk_interrupt` are for `sj ctl` (agents steering agents) and exist only
+where the keeper can guard them: hc refuses to type into a terminal that is not idle, tmux cannot
+tell an idle prompt from a permission dialog, so it refuses to send at all.
 
 Users: `bin/sj-keep.sh` (starting, the "attach instead?" offer, `ls`), `bin/sj.sh` (attach, resume, the login offer), `bin/sj-reap.sh` (rows, reaping, strays),
 `bin/sj-notify.sh` (push only when nobody is attached). The tmux status bar (`bin/sj-status.sh`) and

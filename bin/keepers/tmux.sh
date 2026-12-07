@@ -88,3 +88,9 @@ sjk_start() {
 }
 
 sjk_detach_keys() { printf 'Ctrl-b d'; }
+
+# Steering (bin/sj.sh ctl): not with tmux. send-keys types whatever is on screen, a permission prompt
+# included, and tmux cannot tell; hc can. Reading works (sjk_capture).
+sjk_send() { echo "scrubjay: sending into an agent needs SCRUBJAY_KEEPER=hc: tmux cannot tell an idle prompt from a permission dialog" >&2; return 3; }
+sjk_wait() { return 3; }        # sj ctl wait polls the session's state instead
+sjk_interrupt() { echo "scrubjay: interrupting an agent needs SCRUBJAY_KEEPER=hc" >&2; return 3; }

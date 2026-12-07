@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# Copyright (c) 2026 Hendrik Baacke. See LICENSE.
+
+# sj ctl / sj stop (bin/sj.sh, bin/sj-reap.sh stop): agents steering agents. What must hold: an agent
+# is addressed by its session id, never by pane; a send goes only through hc's idle guard and never
+# with --force; an agent never sends to, interrupts or stops itself; tmux refuses to send at all;
+# stop is the reaper's (screen saved, published, stopped) and refuses a working or attached agent;
+# and nothing offers to answer a permission prompt. hc is a stub; the agent is a sleeping process.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+sj_sandbox
+
+mkdir -p "$SANDBOX/stubbin" "$SANDBOX/hc" "$CLAUDE_CONFIG_DIR/sessions" "$CLAUDE_CONFIG_DIR/projects/-w"
+cat > "$SANDBOX/stubbin/fakehc" <<'EOF'
+#!/usr/bin/env bash
+# One terminal, t1 (sj-claude-w), in $SANDBOX/hc/t1.json. FAKE_HC_STATE: what send's guard sees.
+d="$SANDBOX/hc"; printf '%s\n' "$*" >> "$SANDBOX/hc.calls"
+cmd="$1"; shift
+case "$cmd" in
+  ls) jq -sc '{terminals: [.[] | select(.state == "live") | {address, name, state}]}' "$d"/t*.json 2>/dev/null ;;
+  get) case "$1" in t1|sj-claude-w) cat "$d/t1.json" ;; *) exit 1 ;; esac ;;
+  label) : ;;
+  read) echo "screen line 1"; echo "screen line 2"; echo "screen line 3" ;;
+  send)
+    case "${FAKE_HC_STATE:-idle}" in
+      idle) echo '{"sent": true}' ;;
+      *) echo "{\"kind\": \"${FAKE_HC_STATE}\", \"hint\": \"--force\"}"; exit 9 ;;
+    esac ;;
+  wait) echo '{"status": {"state": "idle"}}' ;;
+  interrupt) echo '{"effect": "stopped"}' ;;
+  kill) jq -c '.state = "finished"' "$d/t1.json" > "$d/t1.tmp" && mv "$d/t1.tmp" "$d/t1.json" ;;
+  rm) rm -f "$d/t1.json" ;;
+esac
+exit 0
+EOF
+chmod +x "$SANDBOX/stubbin/fakehc"
+export PATH="$SANDBOX/stubbin:$PATH" SJ_HC_BIN=fakehc SCRUBJAY_KEEPER=hc SCRUBJAY_REAP_TERM_WAIT=2
+export SJ_REAP_PUBLISH="$SANDBOX/stubbin/publish"
+printf '#!/usr/bin/env bash\necho "$@" >> "$SANDBOX/published"\n' > "$SANDBOX/stubbin/publish"; chmod +x "$SANDBOX/stubbin/publish"
+unset TMUX TMUX_PANE HC_TERMINAL_ID CLAUDE_CODE_SESSION_ID SCRUBJAY_SESSION_ID
+SJ="$APP/bin/sj.sh"
+S=77777777-1111-4222-8333-444444444444
+calls() { cat "$SANDBOX/hc.calls" 2>/dev/null; }
+
+# agent <status> [viewer] — a live agent: a root (the terminal's) with the agent under it, registered
+agent() {
+  rm -f "$SANDBOX/child" "$SANDBOX/hc.calls"
+  bash -c 'sleep 60 & echo $! > "$SANDBOX/child"; wait' & root=$!
+  for _ in $(seq 1 30); do [ -s "$SANDBOX/child" ] && break; sleep 0.1; done
+  child="$(cat "$SANDBOX/child")"
+  jq -nc --arg s "$S" --argjson p "$child" --arg st "$1" --argjson t "$(( $(date +%s) * 1000 - 600000 ))" \
+    '{sessionId: $s, pid: $p, status: $st, statusUpdatedAt: $t, cwd: "/w"}' > "$CLAUDE_CONFIG_DIR/sessions/$child.json"
+  jq -nc --argjson p "$root" --arg v "${2:-}" \
+    '{address: "t1", name: "sj-claude-w", state: "live", pid: $p, cwd: "/w", created_ms: 0,
+      labels: (if $v == "" then {} else {"sj.viewer": $v} end)}' > "$SANDBOX/hc/t1.json"
+  echo '{"type":"user","message":{"content":"hi"}}' > "$CLAUDE_CONFIG_DIR/projects/-w/$S.jsonl"
+}
+gone() { kill "$child" "$root" 2>/dev/null; wait "$root" 2>/dev/null; rm -f "$CLAUDE_CONFIG_DIR/sessions/"*.json; }
+
+section "ls: this machine's live agents, by session id"
+agent idle
+out="$(bash "$SJ" ctl ls)"
+assert_contains "its short id, state and terminal" "$out" "77777777"
+assert_contains "  …kept in" "$out" "sj-claude-w"
+
+section "read and wait, by id"
+assert_contains "read: its screen" "$(bash "$SJ" ctl read 7777)" "screen line 3"
+assert_eq "read --lines: the last N lines" "screen line 2
+screen line 3" "$(bash "$SJ" ctl read 7777 --lines 2)"
+assert_contains "wait: hc's wait on its terminal" "$(bash "$SJ" ctl wait 7777 --timeout 5)" '"idle"'
+assert_contains "  …with the timeout" "$(calls)" "wait sj-claude-w --timeout 5 --json"
+check_fails "an id nobody knows" bash "$SJ" ctl read zzzzzzzz
+
+section "send: only into an idle agent, never with --force"
+: > "$SANDBOX/hc.calls"
+check "an idle agent takes it" bash "$SJ" ctl send 7777 -- "run the tests"
+assert_contains "  …through hc's idle guard" "$(calls)" "send --if idle --json sj-claude-w run the tests"
+check "  …and never --force" bash -c '! grep -q -- --force "$1"' _ "$SANDBOX/hc.calls"
+out="$(FAKE_HC_STATE=blocked bash "$SJ" ctl send 7777 -- "yes" 2>&1)"; rc=$?
+assert_eq "an agent at a permission prompt: refused, exit 9" "9" "$rc"
+assert_contains "  …and says so" "$out" "not idle at its prompt: not sent"
+: > "$SANDBOX/hc.calls"
+bash "$SJ" ctl send 7777 --wait 60 -- "go" >/dev/null 2>&1
+assert_contains "--wait: until the turn it started ends" "$(calls)" "send --if idle --wait --timeout 60 --json sj-claude-w go"
+check_fails "nothing to send" bash "$SJ" ctl send 7777 --
+out="$(CLAUDE_CODE_SESSION_ID=$S bash "$SJ" ctl send 7777 -- hi 2>&1)"; rc=$?
+assert_eq "never to itself" "2" "$rc"
+assert_contains "  …and says so" "$out" "does not send to itself"
+assert_contains "interrupt: its stop key" "$(bash "$SJ" ctl interrupt 7777)" "stopped"
+
+section "under tmux: no send, no interrupt"
+out="$(SCRUBJAY_KEEPER=tmux bash -c '. "$1/bin/lib.sh"; sj_load_keeper; sjk_send %1 hi; echo "rc=$?"' _ "$APP" 2>&1)"
+assert_contains "tmux cannot guard a send: refused" "$out" "needs SCRUBJAY_KEEPER=hc"
+assert_contains "  …exit 3" "$out" "rc=3"
+assert_contains "nor an interrupt" "$(SCRUBJAY_KEEPER=tmux bash -c '. "$1/bin/lib.sh"; sj_load_keeper; sjk_interrupt %1; echo "rc=$?"' _ "$APP" 2>&1)" "rc=3"
+
+section "stop: the reaper's way, never a working or attached agent"
+gone; agent busy
+out="$(bash "$SJ" stop 7777 2>&1)"; rc=$?
+assert_eq "a working agent: refused" "1" "$rc"
+assert_contains "  …and says why" "$out" "is working or was just attached"
+check "  …and it still runs" kill -0 "$child"
+gone; agent idle "testhost.4242"
+out="$(bash "$SJ" stop 7777 2>&1)"
+assert_contains "an attached one: refused" "$out" "has someone attached"
+out="$(CLAUDE_CODE_SESSION_ID=$S bash "$SJ" stop 7777 2>&1)"
+assert_contains "never itself" "$out" "that is this agent"
+gone; agent idle
+out="$(bash "$SJ" ctl stop 7777 2>&1)"
+assert_contains "an idle, detached one: stopped" "$out" "stopped 77777777 (sj-claude-w)"
+assert_contains "  …with the way back" "$out" "claude --resume $S"
+for _ in $(seq 1 20); do kill -0 "$child" 2>/dev/null || break; sleep 0.2; done
+check "  …its process is gone" bash -c '! kill -0 "$1" 2>/dev/null' _ "$child"
+assert_contains "  …published first" "$(cat "$SANDBOX/published" 2>/dev/null)" "$S"
+check "  …its screen saved beside the transcript" bash -c 'ls "$1"/reaped-*.txt >/dev/null 2>&1' _ "$CLAUDE_CONFIG_DIR/projects/-w/$S"
+assert_contains "  …its terminal closed" "$(calls)" "kill t1"
+assert_contains "  …and the reap log says so" "$(cat "$(bash -c '. "$1/bin/lib.sh"; sj_progress_dir' _ "$APP")/reap.log" 2>/dev/null)" "stopped with sj stop"
+gone
+
+section "nothing answers a permission prompt"
+check "no keys, no --force, anywhere in sj ctl" bash -c '! sed -n "/^cmd_ctl()/,/^}/p" "$1" | grep -qE "keys|--force"' _ "$SJ"
+assert_contains "help names what is not offered" "$(bash "$SJ" ctl help)" "Not offered, on purpose: answering a permission prompt"
+
+finish
