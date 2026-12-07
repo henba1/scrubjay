@@ -5,7 +5,8 @@
 # The hc keeper: agents kept alive in herdr-core terminals (`hc`), one per agent, named
 # sj-<harness>-<folder>[-N]. A place is the terminal's address (t7), its group the name. Contract:
 # bin/keepers/README.md. Sourced through sj_load_keeper (bin/lib.sh); defines functions only.
-# SJ_HC_BIN names the hc binary, which tests point at a stub.
+# SJ_HC_BIN names the hc binary, which tests point at a stub. Every call goes through sj_hc (bin/lib.sh),
+# without the calling agent's variables.
 #
 # Only hc's documented JSON is read (`ls`, `get`). hc does not say whether anyone is attached, so
 # `sj attach` sets the label sj.viewer while it is attached: an `hc attach` by hand is not seen.
@@ -14,19 +15,23 @@
 
 sjk_bin() { printf '%s' "${SJ_HC_BIN:-hc}"; }
 
+# The hc release scrubjay was last tested with (sj-doctor notes another). hc is 0.1.x and its Linux
+# builds are unsigned: update on purpose, not on every release.
+sjk_hc_tested() { printf '0.1.23'; }
+
 sjk_available() { sj_has "$(sjk_bin)"; }
 
 sjk_inside() { [ -n "${HC_TERMINAL_ID:-}" ]; }   # this terminal is already one of hc's
 
 # sjk_hc_get <t> — one terminal's JSON, or nothing
-sjk_hc_get() { "$(sjk_bin)" get "$1" --json 2>/dev/null | jq -ce 'select(type == "object" and .address)' 2>/dev/null; }
+sjk_hc_get() { sj_hc get "$1" --json 2>/dev/null | jq -ce 'select(type == "object" and .address)' 2>/dev/null; }
 
 # sjk_hc_each [--all] — the JSON of every live terminal (with --all, finished ones too), one per line.
 # `ls` leaves out pid, labels and times, so each is read with `get`.
 sjk_hc_each() {
   sjk_available || return 0
   local t
-  for t in $("$(sjk_bin)" ls "$@" --json 2>/dev/null | jq -r '.terminals[]?.address // empty' 2>/dev/null); do
+  for t in $(sj_hc ls "$@" --json 2>/dev/null | jq -r '.terminals[]?.address // empty' 2>/dev/null); do
     sjk_hc_get "$t"
   done
 }
@@ -46,6 +51,15 @@ sjk_attached() {  # sjk_attached <place> — 1 while `sj attach` looks at it, el
   sjk_hc_get "$1" | jq -r 'if (.labels["sj.viewer"] // "") == "" then "0" else "1" end' 2>/dev/null | grep . || echo 0
 }
 
+# sjk_viewer <t> — the pid of the `sj attach` on this host that looks at it (its sj.viewer label is
+# <host>.<pid>), so a tmux status bar can tell which of its panes shows the terminal
+sjk_viewer() {
+  local v; v="$(sjk_hc_get "$1" | jq -r '.labels["sj.viewer"] // ""' 2>/dev/null)"
+  [ "${v%.*}" = "$(sj_host)" ] || return 1
+  case "${v##*.}" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s' "${v##*.}"
+}
+
 # sjk_view <t> — put this terminal on it until the person detaches or it ends, marked as attached
 # meanwhile. A finished one is reported instead: hc would show an empty screen.
 sjk_view() {
@@ -57,18 +71,18 @@ sjk_view() {
     return 1
   fi
   viewer="$(sj_host).$$"
-  "$(sjk_bin)" label "$1" "sj.viewer=$viewer" >/dev/null 2>&1
+  sj_hc label "$1" "sj.viewer=$viewer" >/dev/null 2>&1
   # A closed terminal hangs the attach up: take the mark back on the way out.
-  local unmark; unmark="$(printf '%q label %q sj.viewer= >/dev/null 2>&1' "$(sjk_bin)" "$1")"
+  local unmark; unmark="$(printf '%q label %q sj.viewer= >/dev/null 2>&1' sj_hc "$1")"
   # shellcheck disable=SC2064  # expanded now on purpose
   trap "$unmark; exit 129" HUP
   # shellcheck disable=SC2064
   trap "$unmark; exit 143" TERM
-  "$(sjk_bin)" attach "$1"; rc=$?
+  sj_hc attach "$1"; rc=$?
   trap - HUP TERM
   # Another viewer may have come and gone meanwhile; only our own mark is ours to take back.
   [ "$(sjk_hc_get "$1" | jq -r '.labels["sj.viewer"] // ""')" = "$viewer" ] &&
-    "$(sjk_bin)" label "$1" sj.viewer= >/dev/null 2>&1
+    sj_hc label "$1" sj.viewer= >/dev/null 2>&1
   return "$rc"
 }
 
@@ -81,18 +95,18 @@ sjk_attach_hint() {  # sjk_attach_hint <group> — the command a person types to
 }
 
 sjk_capture() {  # sjk_capture <place> [all] — its screen; with "all", the history too
-  if [ "${2:-}" = all ]; then "$(sjk_bin)" read "$1" --lines 10000 2>/dev/null
-  else "$(sjk_bin)" read "$1" 2>/dev/null; fi
+  if [ "${2:-}" = all ]; then sj_hc read "$1" --lines 10000 2>/dev/null
+  else sj_hc read "$1" 2>/dev/null; fi
 }
 
 sjk_close() {  # sjk_close <place> — end its program, then remove the terminal
-  "$(sjk_bin)" kill "$1" >/dev/null 2>&1
+  sj_hc kill "$1" >/dev/null 2>&1
   local _
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     [ "$(sjk_hc_get "$1" | jq -r '.state' 2>/dev/null)" = live ] || break
     sleep 0.5
   done
-  "$(sjk_bin)" rm "$1" >/dev/null 2>&1
+  sj_hc rm "$1" >/dev/null 2>&1
 }
 
 # sjk_strays <now> — TSV <place> <group> <idle seconds> <exit line>: finished sj-* terminals nobody
@@ -121,7 +135,7 @@ sjk_group_name() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9
 # the terminal it was started from (hc would end it with its parent), and no notes typed into one.
 sjk_start() {
   local g="$1" attach="$2" h="$3"; shift 3; [ "${1:-}" = -- ] && shift
-  "$(sjk_bin)" run --bg --keep --no-parent --no-notify --name "$g" --cwd "$PWD" \
+  sj_hc run --bg --keep --no-parent --no-notify --name "$g" --cwd "$PWD" \
     --label "sj.harness=$h" --label "sj.host=$(sj_host)" -- "$@" >/dev/null 2>&1 || return 1
   [ "$attach" = 1 ] || return 0
   sjk_view "$g"

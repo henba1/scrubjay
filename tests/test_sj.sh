@@ -230,6 +230,7 @@ printf '%s reaped %s pid 1 (sj-claude-old, idle 1d1h) — resume: cd %s && claud
 lease "$SCRUBJAY_RUN_DIR/live" "$E" ended 300 "$work"
 printf '%s\n' "2026-11-01 10:00 | testhost | $work | \"retry backoff fix\" | session=$B | harness=claude" > "$SCRUBJAY_DATA/logs/testhost.log"
 out="$(bash "$SJ" rows)"
+assert_eq "first the keeper" "K	tmux" "$(head -n 1 <<<"$out")"
 assert_contains "a live one here, its tmux session and whether attached" "$out" "$(printf 'L\there\ttesthost\t%s\tidle\t' "$A")"
 assert_contains "with its pane's session" "$(grep "$A" <<<"$out")" "$(printf '\tsj-claude-w\t1\t%s\t' "$work")"
 assert_contains "another host's lease" "$out" "$(printf 'L\trelay\totherhost\t%s\tidle\t' "$D")"

@@ -117,6 +117,39 @@ fi
 # what onboard writes into ~/.tmux.conf: a path tmux can expand ($HOME), never ${X:-default}
 check "onboard's source-file line is one tmux can read" bash -c '! grep -q "source-file .*:-" "$1"' _ "$APP/bin/onboard.sh"
 
+section "under hc: the pane is the one whose sj attach shows the agent's terminal"
+# The agent runs in an hc terminal, in no pane; pane %5 runs `sj attach`, which labelled the terminal
+# sj.viewer=<host>.<its pid>. A child of the pane stands in for that attach.
+sleep 300 & H=$!
+bash -c 'sleep 300 & wait' & P=$!; sleep 0.2
+V="$(pgrep -P "$P" sleep | head -n 1)"
+trap 'kill $A $B $G $O $H $V $P 2>/dev/null' EXIT
+reg "$H" "$(sid e)" busy "$repo" 10
+cat > "$SANDBOX/bin/fakehc" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  ls)  echo '{"terminals":[{"address":"t3","name":"sj-claude-widget","state":"live"}]}' ;;
+  get) jq -nc --argjson pid $H --arg v "\${FAKE_VIEWER:-testhost.$V}" \
+         '{address: "t3", name: "sj-claude-widget", state: "live", pid: \$pid, labels: {"sj.viewer": \$v}}' ;;
+esac
+EOF
+chmod +x "$SANDBOX/bin/fakehc"
+cat > "$SANDBOX/bin/faketmux-hc" <<EOF
+#!/usr/bin/env bash
+case "\$1" in
+  list-panes) printf '%s\tmain:2.%%5\n' $P ;;
+  display) echo 3.3a ;;
+esac
+EOF
+chmod +x "$SANDBOX/bin/faketmux-hc"
+hcl() { SCRUBJAY_KEEPER=hc SJ_HC_BIN="$SANDBOX/bin/fakehc" SJ_STATUS_TMUX="$SANDBOX/bin/faketmux-hc" bash "$ST" list main %5; }
+assert_eq "the viewing pane's agent is this one" "this	tmux:main:2.%5" \
+  "$(hcl | awk -F'\t' -v s="$(sid e)" '$3 == s' | cut -f1,8)"
+assert_eq "a viewer on another host is no pane here" "other	-" \
+  "$(FAKE_VIEWER=laptop.$V hcl | awk -F'\t' -v s="$(sid e)" '$3 == s' | cut -f1,8)"
+assert_eq "tmux as keeper reads no hc" "-" \
+  "$(SJ_HC_BIN=false SJ_STATUS_TMUX="$SANDBOX/bin/faketmux-hc" bash "$ST" list main %5 | awk -F'\t' -v s="$(sid e)" '$3 == s' | cut -f8)"
+
 section "the menu"
 bash "$ST" menu /dev/pts/1 sj-claude-widget %1 4
 args="$(cat "$SANDBOX/menu.args")"

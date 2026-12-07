@@ -42,7 +42,7 @@ owner_pid() {
 # sj-keep.sh's announcer reads <run>/keep/<terminal> to know which conversation to bring back if the
 # hc core is lost. Detached: a slow core must not hold up the hook.
 hc_mark() {
-  local t="$HC_TERMINAL_ID" d hc="${SJ_HC_BIN:-hc}"
+  local t="$HC_TERMINAL_ID" d
   case "$t" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
   d="$(sj_progress_dir)/keep"
   if [ "$2" = ended ]; then
@@ -50,7 +50,7 @@ hc_mark() {
   elif [ -n "$3" ] && mkdir -p "$d" 2>/dev/null; then
     printf '%s\t%s\n' "$1" "$3" > "$d/.$t.$$" && mv -f "$d/.$t.$$" "$d/$t"
   fi
-  sj_has "$hc" && nohup "$hc" label "$t" "sj.sid=$1" "sj.state=$2" </dev/null >/dev/null 2>&1 &
+  sj_has "${SJ_HC_BIN:-hc}" && ( trap '' HUP; sj_hc label "$t" "sj.sid=$1" "sj.state=$2" ) </dev/null >/dev/null 2>&1 &
   return 0
 }
 

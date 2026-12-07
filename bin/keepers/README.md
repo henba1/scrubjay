@@ -28,6 +28,7 @@ Every keeper defines:
 | `sjk_places` | TSV `<root pid> <place> <group> <attached clients>`, every place an agent could run in |
 | `sjk_has <group>` | 0 when the group exists here |
 | `sjk_attached <place>` | how many clients look at it; `0` when it is gone |
+| `sjk_viewer <place>` | the pid of a process on this host that shows it, when the agent's own ancestors do not lead there (hc: `sj attach`); else nothing, 1 |
 | `sjk_attach <group>` | put this terminal on it; never returns |
 | `sjk_attach_hint <group>` | the command a person types to get there (pushes, warnings) |
 | `sjk_capture <place> [all]` | its screen; with `all`, the scrollback too |
@@ -45,4 +46,5 @@ its nearest ancestor that is a place's root.
 Users: `bin/sj-keep.sh` (starting, the "attach instead?" offer, `ls`), `bin/sj.sh` (attach, resume, the login offer), `bin/sj-reap.sh` (rows, reaping, strays),
 `bin/sj-notify.sh` (push only when nobody is attached). The tmux status bar (`bin/sj-status.sh`) and
 the popup picker (`bin/sj-pick.py`) are tmux's own interface, not a keeper's: they stay tmux whatever
-keeps the agents.
+keeps the agents. Under hc, tmux only views: the bar finds the pane that runs `sj attach` for a
+terminal through `sjk_viewer`, and the picker opens a terminal in a tmux window of its name.

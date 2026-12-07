@@ -231,6 +231,36 @@ doctor_relay() {
 }
 
 # ── harnesses ──────────────────────────────────────────────────────────────────────────────────
+# The hc keeper (bin/keepers/hc.sh): hc itself, the version scrubjay was tested with, a core whose
+# environment no agent left its session in (every terminal takes the core's), and how to detach.
+doctor_hc() {
+  local keep="$1" v t pid dirty key cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/config.toml"
+  sj_load_keeper 2>/dev/null; t="$(sjk_hc_tested)"
+  if ! sj_has "${SJ_HC_BIN:-hc}"; then
+    bad "keep: SCRUBJAY_KEEPER=hc but hc is not installed, so agents are kept nowhere" \
+      "install herdr-core from releases.herdr.dev (read its install script first), or set SCRUBJAY_KEEPER=tmux"
+    return 0
+  fi
+  v="$(sj_hc --version 2>/dev/null | awk '{print $2; exit}')"
+  ok "keep: SCRUBJAY_KEEP=$keep, agents run in herdr-core terminals (hc ${v:-?})"
+  [ "$v" = "$t" ] || note "hc: ${v:-unknown version}, but scrubjay is tested with $t — hc is 0.1.x and its Linux builds are unsigned, so change versions on purpose"
+  pid="$(sj_hc server status --json 2>/dev/null | jq -r '.pid // empty' 2>/dev/null)"
+  if [ -z "$pid" ]; then
+    note "hc: no core runs now; the next sj launch starts one"
+  elif [ -r "/proc/$pid/environ" ]; then
+    dirty="$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^\(CLAUDECODE\|CLAUDE_CODE_SESSION_ID\|CLAUDE_CODE_CHILD_SESSION\|CLAUDE_PID\)=.*/\1/p' | paste -sd ' ' -)"
+    if [ -n "$dirty" ]; then
+      bad "hc: the core (pid $pid) was started from inside an agent ($dirty): every terminal it starts inherits that, and Claude stops saving transcripts" \
+        "from a terminal outside hc and outside any agent: hc server restart --fresh   (running agents stay)"
+    else
+      ok "hc: the core (pid $pid) carries no agent's session"
+    fi
+  fi
+  key="$(sed -n 's/^[[:space:]]*detach_key[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$cfg" 2>/dev/null | head -n 1)"
+  if [ -n "$key" ]; then ok "hc: detach with $key"
+  else note "hc: detach with ctrl+\\ (the default) — where \\ needs AltGr, set detach_key = \"ctrl+q\" in $(sj_pretty_path "$cfg")"; fi
+}
+
 doctor_harnesses() {
   head_ "harnesses"
   for h in $(sj_harnesses); do
@@ -257,7 +287,8 @@ doctor_harnesses() {
   case "$keep" in
     off|'') note "agents end with the terminal that started them — to keep them over SSH, set SCRUBJAY_KEEP=ssh (needs tmux)" ;;
     ssh|always)
-      if sj_has "$tmux_bin"; then ok "keep: SCRUBJAY_KEEP=$keep, agents run inside tmux ($("$tmux_bin" -V 2>/dev/null))"
+      if [ "$(sj_keeper)" = hc ]; then doctor_hc "$keep"
+      elif sj_has "$tmux_bin"; then ok "keep: SCRUBJAY_KEEP=$keep, agents run inside tmux ($("$tmux_bin" -V 2>/dev/null))"
       else bad "keep: SCRUBJAY_KEEP=$keep but tmux is not installed, so agents still end with the terminal" "$(sj_install_hint tmux)"; fi ;;
     *) bad "keep: SCRUBJAY_KEEP='$keep' is not off, ssh or always" "set SCRUBJAY_KEEP=ssh in ~/.config/scrubjay/config" ;;
   esac

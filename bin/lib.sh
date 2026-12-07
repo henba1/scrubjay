@@ -744,6 +744,27 @@ sj_session_last_reply() {  # sj_session_last_reply <transcript.jsonl>
     | tail -c 1500
 }
 
+# sj_agent_vars — the names of the variables in this environment that belong to the agent this runs
+# under (its session id, pid, messaging socket, presence file …), one a line. Something that becomes
+# an agent of its own, or a server whose environment every later agent inherits, must not carry them.
+sj_agent_vars() {
+  local v
+  for v in $(compgen -e); do
+    case "$v" in
+      CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_SESSION_*|CLAUDE_CODE_CHILD_*|CLAUDE_CODE_MESSAGING_*|\
+      CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_EXECPATH|CLAUDE_CODE_BRIDGE_*|CLAUDE_CLIENT_PRESENCE_FILE) printf '%s\n' "$v" ;;
+    esac
+  done
+}
+
+# sj_hc <args…> — herdr-core's hc (SJ_HC_BIN in tests) without the agent's variables: a call that
+# finds no core starts one, and every terminal takes that core's environment.
+sj_hc() {
+  local u=() v
+  for v in $(sj_agent_vars); do u+=(-u "$v"); done
+  env ${u[@]+"${u[@]}"} "${SJ_HC_BIN:-hc}" "$@"
+}
+
 # Where kept agents live: the keeper (bin/keepers/<SCRUBJAY_KEEPER>.sh, default tmux; contract in
 # bin/keepers/README.md). sj-reap (never reap an attached agent), sj-notify (push only when nobody is
 # looking) and sj (attach, resume, the login offer) go through it rather than through tmux.

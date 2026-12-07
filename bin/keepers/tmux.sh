@@ -24,6 +24,9 @@ sjk_has() {  # sjk_has <group> — 0 when the group exists here
   sjk_available && "$(sjk_bin)" has-session -t "=$1" 2>/dev/null
 }
 
+# sjk_viewer <place> — nothing: a tmux pane holds its agent, so the agent's own ancestors find it
+sjk_viewer() { return 1; }
+
 sjk_attached() {  # sjk_attached <place> — how many clients look at it (0 when it is gone)
   "$(sjk_bin)" display-message -p -t "$1" '#{session_attached}' 2>/dev/null || echo 0
 }

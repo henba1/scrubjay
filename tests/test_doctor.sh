@@ -79,6 +79,38 @@ assert_eq "exits 2 (usage), not 0" "2" "$rc"
 assert_contains "and says what is available" "$out" "no such section"
 case "$out" in *healthy*) _no "never reports healthy for checks it did not run" "a typo produced a clean bill of health" ;; *) _ok "never reports healthy for checks it did not run" ;; esac
 
+section "the hc keeper: hc there, the tested version, a core no agent left its session in"
+mkdir -p "$SANDBOX/stubbin"
+cat > "$SANDBOX/stubbin/fakehc" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  --version) echo "hc ${FAKE_HC_VERSION:-0.1.23}" ;;
+  server) [ -n "${FAKE_HC_PID:-}" ] && echo "{\"pid\": $FAKE_HC_PID}" ;;
+esac
+EOF
+chmod +x "$SANDBOX/stubbin/fakehc"
+hcdoc() { SCRUBJAY_KEEPER=hc SCRUBJAY_KEEP=ssh SJ_HC_BIN="$SANDBOX/stubbin/fakehc" bash "$APP/bin/sj-doctor.sh" harnesses 2>&1; }
+out="$(hcdoc)"
+assert_contains "it says agents run in hc" "$out" "agents run in herdr-core terminals (hc 0.1.23)"
+assert_contains "no core: a note, not a failure" "$out" "no core runs now"
+assert_contains "the default detach key is named" "$out" 'detach with ctrl+\'
+assert_contains "another version is noted" "$(FAKE_HC_VERSION=0.2.0 hcdoc)" "hc: 0.2.0, but scrubjay is tested with 0.1.23"
+if [ -r "/proc/$$/environ" ]; then
+  env -i PATH="$PATH" CLAUDECODE=1 CLAUDE_CODE_SESSION_ID=x sleep 30 & dirty=$!
+  env -i PATH="$PATH" sleep 30 & clean=$!
+  sleep 0.2
+  assert_contains "a core started from an agent fails" "$(FAKE_HC_PID=$dirty hcdoc)" "was started from inside an agent (CLAUDECODE CLAUDE_CODE_SESSION_ID)"
+  assert_contains "  …with the way out" "$(FAKE_HC_PID=$dirty hcdoc)" "hc server restart --fresh"
+  assert_contains "a clean core passes" "$(FAKE_HC_PID=$clean hcdoc)" "carries no agent's session"
+  kill "$dirty" "$clean" 2>/dev/null; wait "$dirty" "$clean" 2>/dev/null
+else
+  skip "core environment" "no /proc here"
+fi
+mkdir -p "$HOME/.config/herdr-core"; printf 'detach_key = "ctrl+q"\n' > "$HOME/.config/herdr-core/config.toml"
+assert_contains "a detach key set is shown" "$(hcdoc)" "hc: detach with ctrl+q"
+assert_contains "no hc at all fails" "$(SJ_HC_BIN=sj-no-such-hc SCRUBJAY_KEEPER=hc SCRUBJAY_KEEP=ssh bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" \
+  "SCRUBJAY_KEEPER=hc but hc is not installed"
+
 section "it is read-only"
 # An agent may run this unprompted, so it must never mutate a repo.
 before="$(git -C "$MEM" rev-parse HEAD)$(git --git-dir="$BARE" rev-parse main)"

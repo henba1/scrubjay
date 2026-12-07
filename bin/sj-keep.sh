@@ -73,12 +73,9 @@ if [ "${1:-}" = --inner ]; then
   # as its child and never enters the live-session registry — no sj ls, no reaping, no Remote
   # Control link. A kept session is a new agent of its own. The same holds for a keeper started from
   # an agent, whose environment every session it runs inherits.
-  for _v in $(compgen -e); do
-    case "$_v" in
-      CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_SESSION_*|CLAUDE_CODE_CHILD_*|CLAUDE_CODE_MESSAGING_*|\
-      CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_EXECPATH|CLAUDE_CODE_BRIDGE_*|CLAUDE_CLIENT_PRESENCE_FILE) unset "$_v" ;;
-    esac
-  done; unset _v
+  # shellcheck source=bin/lib.sh  # functions only: nothing of it reaches the agent's environment
+  . "$(dirname "$SELF")/lib.sh"
+  for _v in $(sj_agent_vars); do unset "$_v"; done; unset _v
   # This session's own presence file comes from launch_cmd, never from the caller: an agent's
   # inherited one would be deleted by the trap below when this session ends.
   if [ -n "${SJ_KEEP_PRESENCE_FILE:-}" ]; then export CLAUDE_CLIENT_PRESENCE_FILE="$SJ_KEEP_PRESENCE_FILE"; fi

@@ -17,12 +17,14 @@ will do.
 
 Enter takes whichever way back fits, the same as `sj resume`, never a second live copy:
   running here in tmux     switch to that tmux session (attach, outside tmux)
+  running here in hc       `sj attach` it: in a tmux window of its name (an open one is reused),
+                           or in this terminal, outside tmux
   running here, no tmux    nothing to attach to: it says where it runs
   anything else            `sj resume <sid>`: in this terminal, or, from the tmux popup
                            (--popup), in a new kept sj-* session the popup then switches to
 
-Everything comes from `sj rows` (bin/sj.sh): the live sessions here and relayed from other hosts,
-and the catalogue. tmux/scrubjay.conf opens it in a popup on a click on the status bar and on
+Everything comes from `sj rows` (bin/sj.sh): the keeper here, the live sessions here and relayed
+from other hosts, and the catalogue. tmux/scrubjay.conf opens it in a popup on a click on the status bar and on
 prefix S. Tests: SJ_PICK_ROWS names a file to read instead of `sj rows`.
 """
 from __future__ import annotations
@@ -51,6 +53,7 @@ CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
 LIVE = ("working", "waiting", "idle")
 GLYPH = {"working": "●", "waiting": "◐", "idle": "○", "exited": "✕"}
 RELOAD = 10.0  # seconds between readings of the live states
+KEEPER = "tmux"  # where this host keeps agents (`sj rows`' K line): tmux holds them, or only views them
 
 
 # ── the sessions ───────────────────────────────────────────────────────────────────────────────
@@ -135,6 +138,7 @@ def transcripts() -> dict[str, str]:
 
 
 def load() -> list[S]:
+    global KEEPER
     by: dict[str, S] = {}
     best: dict[str, tuple] = {}
     cat: dict[str, list[str]] = {}
@@ -149,6 +153,8 @@ def load() -> list[S]:
             key = (s.rank, -s.ts)
             if sid not in best or key < best[sid]:
                 best[sid], by[sid] = key, s
+        elif f[0] == "K" and len(f) >= 2:
+            KEEPER = f[1] or "tmux"
         elif f[0] == "C" and len(f) >= 7:
             cat.setdefault(f[3], f[1:])   # newest first: the first row of a session is its newest
     paths = transcripts()
@@ -296,12 +302,18 @@ def said(path: str) -> dict:
 @dataclass
 class Plan:
     what: str                 # one line, for the panel
-    kind: str                 # switch | exec | detach | msg
-    arg: list[str]            # switch: [tmux session]; exec: argv; detach: [cwd, argv…]
+    kind: str                 # switch | window | exec | detach | msg
+    arg: list[str]            # switch: [tmux session]; window: [name, argv…]; exec: argv; detach: [cwd, argv…]
 
 
 def plan(s: S, popup: bool, in_tmux: bool) -> Plan:
     if s.live and s.src == "here":
+        if s.tmux and KEEPER != "tmux":
+            # The keeper holds it outside tmux (hc): tmux only views it, through sj attach
+            attach = ["bash", str(SJ), "attach", s.tmux]
+            if in_tmux:
+                return Plan(f"open {KEEPER} terminal {s.tmux} in a tmux window", "window", [s.tmux, *attach])
+            return Plan(f"attach to {KEEPER} terminal {s.tmux}", "exec", attach)
         if s.tmux:
             if in_tmux:
                 return Plan(f"switch to tmux session {s.tmux}", "switch", [s.tmux])
@@ -341,12 +353,39 @@ def run_plan(p: Plan, client: str, popup: bool = False) -> str:
                            cwd=cwd, capture_output=True, text=True)
         name = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
         if r.returncode != 0 or not name:
-            return "could not start a tmux session: " + (r.stderr.strip() or "no name came back")
-        p = Plan("", "switch", [name])
+            return f"could not start a {KEEPER} session: " + (r.stderr.strip() or "no name came back")
+        p = Plan("", "switch", [name]) if KEEPER == "tmux" else Plan("", "window", [name, "bash", str(SJ), "attach", name])
+    if p.kind == "window":
+        return window(p.arg[0], p.arg[1:], client, popup)
     cmd = [TMUX, "switch-client"] + (["-c", client] if client else []) + ["-t", "=" + p.arg[0]]
     if popup:
         # tmux ignores a switch of a client while its popup is open: the server does it once it closes
         cmd = [TMUX, "run-shell", "-b", " ".join(shlex.quote(c) for c in cmd)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return "" if r.returncode == 0 else "tmux: " + r.stderr.strip()
+
+
+def window(name: str, argv: list[str], client: str, popup: bool) -> str:
+    """Show a keeper's terminal in a tmux window named after it: the open one, else a new one in the
+    client's session. Then the client goes there."""
+    c = ["-c", client] if client else []
+    r = subprocess.run([TMUX, "list-windows", "-a", "-F", "#{session_name}\t#{window_id}\t#{window_name}"],
+                       capture_output=True, text=True)
+    hit = [ln.split("\t") for ln in r.stdout.splitlines() if ln.count("\t") == 2 and ln.split("\t")[2] == name]
+    if hit:
+        sess, wid = hit[0][0], hit[0][1]
+    else:
+        sess = subprocess.run([TMUX, "display", "-p", *c, "#{session_name}"], capture_output=True, text=True).stdout.strip()
+        r = subprocess.run([TMUX, "new-window", "-d", "-P", "-F", "#{window_id}", *(["-t", f"={sess}:"] if sess else []),
+                            "-n", name, shlex.join(argv)], capture_output=True, text=True)
+        wid = r.stdout.strip()
+        if r.returncode != 0 or not wid:
+            return "tmux: could not open a window: " + (r.stderr.strip() or "no window came back")
+    cmd = [TMUX, "switch-client", *c, "-t", "=" + sess, ";", "select-window", "-t", wid] if sess else \
+          [TMUX, "select-window", "-t", wid]
+    if popup:
+        # tmux ignores a switch of a client while its popup is open: the server does it once it closes
+        cmd = [TMUX, "run-shell", "-b", " ".join(shlex.quote(x) for x in cmd)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     return "" if r.returncode == 0 else "tmux: " + r.stderr.strip()
 

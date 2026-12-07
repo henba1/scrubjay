@@ -297,9 +297,16 @@ What changes:
 - **One copy per conversation.** `claude resume <sid>`, `claude --resume <sid>` and `sj resume` attach to
   a copy that still runs in a kept terminal instead of starting a second one.
 
-Not yet: the tmux status bar and the `sj` picker don't follow an agent into hc, and Remote Control
-for kept Claude sessions stays tmux-only. Start the hc core from a plain shell (`hc server restart
---fresh`), not from inside an agent: every terminal inherits the core's environment.
+- **tmux shows, hc keeps.** The status bar finds an agent in the pane whose `sj attach` shows its
+  terminal; the `sj` picker opens a terminal in a tmux window of its name (reusing one that is open),
+  or attaches in place outside tmux.
+- **A clean core.** Every terminal inherits the core's environment, and an hc call that finds no core
+  starts one, so scrubjay calls hc without the calling agent's session variables. `/sjdoctor
+  harnesses` fails a core started from inside an agent anyway (by hand); restart it from a plain
+  shell with `hc server restart --fresh` (running agents stay). It also notes an hc other than the
+  release scrubjay is tested with.
+
+Not yet: Remote Control for kept Claude sessions stays tmux-only.
 
 ## Limits
 
