@@ -561,7 +561,7 @@ cmd_offer() {
 
 # ── sj ctl: agents steering agents ───────────────────────────────────────────────────────────────────
 # A thin policy over the keeper, addressed by session id, never by pane: what an agent may do to
-# another on this machine. Only what the keeper can guard (sjk_send: idle only, never --force), and
+# another on this machine. Only what the keeper can guard (sjk_send: at its prompt only, never --force), and
 # never answering a permission prompt or changing an agent's mode: there is no command for that.
 ctl_usage() {
   cat <<'EOF'
