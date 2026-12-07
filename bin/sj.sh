@@ -13,6 +13,10 @@
 #          sj view [<sid|sid8>|<project>]        the session map in a browser, on that session or project
 #          sj where <sid|sid8>                   the tmux session holding it here (for scripts and ssh)
 #          sj job …                              scheduled agent runs (bin/sj-job.sh; sj job help)
+#          sj ctl ls|read|wait|send|interrupt|run|stop …
+#                                                agents steering agents here, by session id (sj ctl help)
+#          sj stop <sid|sid8>                    save its screen, publish it, stop it (never a working
+#                                                or attached one)
 #          sj offer                              at an SSH login: an agent a push was sent for, still
 #                                                waiting and detached? attach with one Enter
 #          sj help
@@ -555,6 +559,120 @@ cmd_offer() {
   [ -n "$session" ] && sjk_attach "$session"
 }
 
+# ── sj ctl: agents steering agents ───────────────────────────────────────────────────────────────────
+# A thin policy over the keeper, addressed by session id, never by pane: what an agent may do to
+# another on this machine. Only what the keeper can guard (sjk_send: idle only, never --force), and
+# never answering a permission prompt or changing an agent's mode: there is no command for that.
+ctl_usage() {
+  cat <<'EOF'
+usage: sj ctl ls                                  this machine's live agents: id, state, where, folder
+       sj ctl read <sid> [--lines N]              its screen (the last N lines of its history with --lines)
+       sj ctl wait <sid> [--timeout S]            until it stops working (default 180 s); prints its state
+       sj ctl send <sid> [--wait S] -- <text>     a prompt, only while it is idle (hc keeper); with
+                                                  --wait, until the turn it started ends
+       sj ctl interrupt <sid>                     its stop key (hc keeper)
+       sj ctl run [--cwd DIR] -- <prompt>         a new kept Claude session there, starting on <prompt>
+       sj ctl stop <sid>                          = sj stop: screen saved, published, stopped
+Not offered, on purpose: answering a permission prompt, changing an agent's mode, sending to itself.
+EOF
+}
+
+# ctl_target <want> — "<sid>\t<place>\t<state>" of a live agent here, or a message and 1
+ctl_target() {
+  local want="$1" rows sid hit host
+  is_sid "$want" || { say "'$want' is not a session id (sj ctl ls lists them)"; return 2; }
+  rows="$(collect)"
+  sid="$(pick "$want" "$rows")" || return 2
+  [ -n "$sid" ] || { say "no session matches '$want' (sj ctl ls)"; return 1; }
+  hit="$(local_here "$sid" "$rows" | head -n 1)"
+  if [ -z "$hit" ]; then
+    hit="$(remote_live "$sid" "$rows")"
+    if [ -n "$hit" ]; then host="$(cut -f2 <<<"$hit")"; say "${sid:0:8} runs on $host: sj ctl acts on this machine's agents; there: ssh $host sj ctl …"
+    else say "${sid:0:8} is not running"; fi
+    return 1
+  fi
+  if [ "$(cut -f6 <<<"$hit")" = - ]; then
+    say "${sid:0:8} runs outside any kept session (pid $(cut -f9 <<<"$hit")): nothing sj can reach"; return 1
+  fi
+  printf '%s\t%s\t%s\n' "$sid" "$(cut -f6 <<<"$hit")" "$(cut -f4 <<<"$hit")"
+}
+
+ctl_self() {  # ctl_self <sid> — 0 when it is the agent running this
+  local me="${CLAUDE_CODE_SESSION_ID:-${SCRUBJAY_SESSION_ID:-}}"
+  [ -n "$me" ] && [ "$me" = "$1" ]
+}
+
+cmd_ctl() {
+  local sub="${1:-}" t sid place state lines=0 timeout=180 wait="" cwd="$PWD" rc start
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    ls)
+      collect | awk -F '\t' -v OFS='\t' '$1 == "here" && ($4 == "working" || $4 == "waiting" || $4 == "idle") {
+        print substr($3, 1, 8), $4, ($6 == "-" ? "(not kept)" : $6) ($7 == 1 ? " *" : ""), $8 }' |
+        { printf 'SESSION\tSTATE\tKEPT IN (* attached)\tFOLDER\n'; cat; } | column -t -s "$TAB" 2>/dev/null || cat
+      return 0 ;;
+    read)
+      t="$(ctl_target "${1:-}")" || return $?; shift
+      [ "${1:-}" = --lines ] && { lines="${2:-0}"; case "$lines" in ''|*[!0-9]*) say "--lines takes a number"; return 2 ;; esac; }
+      IFS="$TAB" read -r sid place state <<<"$t"
+      if [ "$lines" -gt 0 ]; then sjk_capture "$place" all | tail -n "$lines"; else sjk_capture "$place"; fi ;;
+    wait)
+      t="$(ctl_target "${1:-}")" || return $?; shift
+      [ "${1:-}" = --timeout ] && { timeout="${2:-}"; case "$timeout" in ''|*[!0-9]*) say "--timeout takes seconds"; return 2 ;; esac; }
+      IFS="$TAB" read -r sid place state <<<"$t"
+      sjk_wait "$place" "$timeout"; rc=$?
+      [ "$rc" = 3 ] || return "$rc"
+      # A keeper without its own wait: the session's state, as sj reads it, until it is not working
+      start="$(date +%s)"
+      while [ "$state" = working ] && [ $(( $(date +%s) - start )) -lt "$timeout" ]; do
+        sleep "${SJ_CTL_POLL:-3}"
+        state="$(local_here "$sid" "$(collect)" | head -n 1 | cut -f4)"; [ -n "$state" ] || state=gone
+      done
+      printf '{"sid": "%s", "state": "%s"}\n' "$sid" "$state"
+      [ "$state" != working ] ;;
+    send)
+      t="$(ctl_target "${1:-}")" || return $?; shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --wait) wait="${2:-}"; case "$wait" in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
+          --) shift; break ;;
+          *) break ;;
+        esac
+      done
+      [ -n "${*}" ] || { say "nothing to send: sj ctl send <sid> -- <text>"; return 2; }
+      IFS="$TAB" read -r sid place state <<<"$t"
+      ctl_self "$sid" && { say "that is this agent: a session does not send to itself"; return 2; }
+      sjk_send "$place" "$*" ${wait:+"$wait"}; rc=$?
+      [ "$rc" = 9 ] && say "${sid:0:8} is $state, not idle at its prompt: not sent (sj ctl wait ${sid:0:8}, then again)"
+      return "$rc" ;;
+    interrupt)
+      t="$(ctl_target "${1:-}")" || return $?
+      IFS="$TAB" read -r sid place state <<<"$t"
+      ctl_self "$sid" && { say "that is this agent"; return 2; }
+      sjk_interrupt "$place" ;;
+    run)
+      [ "${1:-}" = --cwd ] && { cwd="${2:-}"; shift 2; }
+      [ "${1:-}" = -- ] && shift
+      [ -n "${*}" ] || { say "nothing to run: sj ctl run [--cwd DIR] -- <prompt>"; return 2; }
+      [ -d "$cwd" ] || { say "no folder $cwd"; return 1; }
+      local name
+      name="$(cd "$cwd" && bash "$APP/bin/sj-keep.sh" --detach --as claude -- "$CLAUDE_BIN" "$*" | tail -n 1)" || return 1
+      [ -n "$name" ] || { say "could not start a kept session in $cwd"; return 1; }
+      echo "started $name in $(sj_pretty_path "$cwd"); its session id comes with its first hook: sj ctl ls" ;;
+    stop) cmd_stop "$@" ;;
+    help|-h|--help) ctl_usage ;;
+    *) ctl_usage >&2; return 2 ;;
+  esac
+}
+
+cmd_stop() {
+  local t sid
+  t="$(ctl_target "${1:-}")" || return $?
+  sid="$(cut -f1 <<<"$t")"
+  ctl_self "$sid" && { say "that is this agent: it ends with /exit, not sj stop"; return 2; }
+  SJ_KEEP_TMUX="$TMUX_BIN" bash "$APP/bin/sj-reap.sh" stop "$sid" "stopped with sj stop"
+}
+
 usage() { awk 'NR > 4 && /^#/ {sub(/^# ?/, ""); print; next} NR > 4 {exit}' "${BASH_SOURCE[0]}"; }
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
@@ -568,8 +686,10 @@ case "$cmd" in
   where)    cmd_where "$@" ;;
   offer)    cmd_offer ;;
   job|jobs) exec bash "$APP/bin/sj-job.sh" "$@" ;;
+  ctl)      cmd_ctl "$@" ;;
+  stop)     cmd_stop "$@" ;;
   help|-h|--help) usage ;;
   '') if [ -t 0 ] && [ -t 1 ]; then cmd_pick; fi; usage; exit 2 ;;
   -*) cmd_pick "$cmd" "$@" ;;
-  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, help)" >&2; exit 2 ;;
+  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, ctl, stop, help)" >&2; exit 2 ;;
 esac

@@ -10,6 +10,10 @@
 #          sj-reap.sh rows               the same as TSV, for bin/sj.sh: "agent" + the judged row, "empty" + an
 #                                        exited pane (see judge and empties below)
 #          sj-reap.sh run [--dry-run]    act on it (what cron runs every 15 minutes)
+#          sj-reap.sh stop <sid> [reason]
+#                                        stop one kept agent now, the way a reap does (screen saved,
+#                                        published, stopped); never one that works or is attached.
+#                                        `sj stop` and `sj ctl stop` call it
 #          sj-reap.sh install|uninstall  the cron line
 #
 # Only agents inside an sj-* tmux session are ever touched. A plain terminal session is the user's.
@@ -317,6 +321,29 @@ cron_line() { printf '*/15 * * * * PATH=%s bash %s run >/dev/null 2>&1 %s' "$PAT
 
 # rows_cmd — what ls shows, for a program: bin/sj.sh (`sj ls`) builds its table on it, so there is one
 # reading of "which agent runs in which pane" and not two that drift apart.
+# stop <sid> [reason] — one agent, on request (bin/sj.sh stop). The verdict is the caller's; the
+# safety rules are the reaper's own: kept somewhere, idle, nobody attached (re-read in reap).
+stop_cmd() {
+  local want="${1:-}" why="${2:-stopped on request}" sid pid state last session pane attached cwd t reg
+  [ -n "$want" ] || { echo "usage: sj-reap.sh stop <sid> [reason]" >&2; return 2; }
+  while IFS="$TAB" read -r sid pid state last session pane attached cwd t reg; do
+    [ "$sid" = "$want" ] || continue
+    if [ "$session" = - ]; then
+      echo "sj stop: ${sid:0:8} runs outside any kept session (pid $pid): stop it where it runs" >&2; return 1
+    fi
+    if [ "$attached" -gt 0 ] 2>/dev/null; then
+      echo "sj stop: ${sid:0:8} has someone attached ($session): not stopped" >&2; return 1
+    fi
+    if reap "$sid" "$pid" "$session" "$pane" "$cwd" "$t" "$why" "$((NOW - ${last:-$NOW}))"; then
+      echo "sj stop: stopped ${sid:0:8} ($session) — resume: cd $cwd && claude --resume $sid"; return 0
+    fi
+    echo "sj stop: ${sid:0:8} is working or was just attached: not stopped (sj ctl wait ${sid:0:8}, then again)" >&2
+    return 1
+  done < <(rows)
+  echo "sj stop: no agent process of ${want:0:8} here" >&2
+  return 1
+}
+
 rows_cmd() {
   local all
   all="$(judge "$(rows)")"
@@ -329,6 +356,7 @@ case "${1:-}" in
   ls) ls_cmd ;;
   rows) rows_cmd ;;
   run) shift; run "$@" ;;
+  stop) shift; stop_cmd "$@" ;;
   install)
     sj_has "$CRONTAB" || { echo "sj-reap: no crontab here; run 'sj-reap.sh run' from your scheduler instead" >&2; exit 1; }
     { "$CRONTAB" -l 2>/dev/null | grep -vF "$MARK"; cron_line; echo; } | "$CRONTAB" - && echo "sj-reap: every 15 minutes (crontab -l)" ;;
@@ -336,5 +364,5 @@ case "${1:-}" in
     sj_has "$CRONTAB" || exit 0
     "$CRONTAB" -l 2>/dev/null | grep -vF "$MARK" | "$CRONTAB" - && echo "sj-reap: cron line removed" ;;
   -h|--help|'') awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$0" | sed -n '4,40p' ;;
-  *) echo "sj-reap: unknown command '$1' (ls, rows, run, install, uninstall)" >&2; exit 2 ;;
+  *) echo "sj-reap: unknown command '$1' (ls, rows, run, stop, install, uninstall)" >&2; exit 2 ;;
 esac

@@ -143,3 +143,18 @@ sjk_start() {
 }
 
 sjk_detach_keys() { printf 'the detach key in ~/.config/herdr-core/config.toml (ctrl+\\ by default)'; }
+
+# Steering (bin/sj.sh ctl). Only hc's own guards are used: a send goes in only while the agent is
+# idle (never --force, which could answer a permission dialog), and is held while a human types.
+# 0 done, 9 refused (not idle), else hc's own failure; hc's reason on stderr.
+sjk_send() {  # sjk_send <place> <text> [wait-seconds] — with a wait: until the turn it started ends
+  local out rc
+  if [ -n "${3:-}" ]; then out="$(sj_hc send --if idle --wait --timeout "$3" --json "$1" "$2" 2>&1)"; rc=$?
+  else out="$(sj_hc send --if idle --json "$1" "$2" 2>&1)"; rc=$?; fi
+  [ "$rc" = 0 ] || printf '%s\n' "$out" >&2
+  return "$rc"
+}
+sjk_wait() {  # sjk_wait <place> <seconds> — until it stops working; its state as JSON on stdout
+  sj_hc wait "$1" --timeout "$2" --json
+}
+sjk_interrupt() { sj_hc interrupt "$1" --json; }   # sjk_interrupt <place> — the agent's stop key

@@ -22,3 +22,6 @@ sjk_groups() { :; }
 sjk_group_name() { printf '%s' "$1"; }
 sjk_start() { return 1; }
 sjk_detach_keys() { printf '-'; }
+sjk_send() { echo "scrubjay: no keeper here: nothing to send to" >&2; return 3; }
+sjk_wait() { return 3; }
+sjk_interrupt() { echo "scrubjay: no keeper here: nothing to interrupt" >&2; return 3; }

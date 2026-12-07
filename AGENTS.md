@@ -68,6 +68,11 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   through it; the tmux status bar and popup picker stay tmux's own interface. Under hc, `sj-keep.sh
   announce` tells hc how to resume the conversation after a lost core (OSC 7577), and `bin/sj-live.sh`
   labels the terminal (`sj.sid`, `sj.state`). Tests: `tests/test_keeper.sh`, `tests/test_keeper_hc.sh`.
+- `sj ctl` / `sj stop` (in `bin/sj.sh`) — agents steering agents on this machine, by session id: `ls`,
+  `read`, `wait`, `send` (only through the keeper's idle guard, `sjk_send`: hc yes, tmux refuses),
+  `interrupt`, `run`, and `stop` = `sj-reap.sh stop` (the reaper's save-publish-stop, never a working or
+  attached agent). Nothing answers a permission prompt; the agent-facing rules are in
+  `commands/sjctl.md`. Tests: `tests/test_ctl.sh`.
 - `bin/sj-reap.sh` — the other half of keeping agents: stray ones (detached and idle 24 h, a duplicate
   copy of one conversation quiet 30 min, or idle 12 h under memory pressure) get their screen saved as
   `<sid>/reaped-*.txt` beside the transcript and are published, then stopped. A detached pane whose
