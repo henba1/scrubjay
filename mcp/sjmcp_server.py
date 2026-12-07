@@ -36,6 +36,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
@@ -1106,6 +1107,150 @@ def core_search_within(ref, query, context=2, r=None):
     return {"path": str(path), "query": query, "matches": len(passages), "passages": passages[:40]}
 
 
+# ── live sessions and job runs (sj_live, sj_jobs; the session viewer reads them too) ────────────
+# Both are snapshots: a host relays its leases (<host>/live/*.lease) and run records
+# (<host>/jobs/<job>/<run>.run) when it publishes, so another host's are "as of" its last publish.
+# This machine's own (SCRUBJAY_RUN_DIR) are read directly. Nothing here can act on an agent:
+# steering is `sj ctl`, on the host the agent runs on.
+
+APP = Path(__file__).resolve().parent.parent   # the scrubjay checkout: bin/sj-job.py reads specs
+LEASE_MAX = 7 * 86400     # a host deletes its own leases at 7 days (bin/sj-live.sh)
+ENDED_SHOWN = 86400       # a session that ended stays in sj_live this long
+_LIVE_ORDER = {"waiting": 0, "working": 1, "idle": 2, "exited": 3, "ended": 4}
+
+
+def run_dir() -> Path:
+    return Path(os.environ.get("SCRUBJAY_RUN_DIR") or Path.home() / ".scrubjay" / "run")
+
+
+def read_leases(d: Path) -> list[dict]:
+    """The leases in a live/ folder; a file that is not one (a probe, half-written) is skipped."""
+    out = []
+    for f in d.glob("*.lease") if d.is_dir() else []:
+        try:
+            lease = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(lease, dict) and lease.get("sid"):
+            out.append(lease)
+    return out
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (ValueError, TypeError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _ago(sec: float) -> str:
+    s = max(0, int(sec))
+    return f"{s}s" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
+
+
+def core_live(r=None, host: str | None = None) -> dict:
+    r = r or roots()
+    here, now = os.environ.get("SCRUBJAY_HOST", ""), time.time()
+    sources: list[tuple[str, Path, str]] = []
+    local = run_dir() / "live"
+    if local.is_dir():
+        sources.append((here or "this machine", local, "here"))
+    if r.chats and r.chats.is_dir():
+        for d in sorted(r.chats.iterdir()):
+            if d.is_dir() and (d / "live").is_dir() and not (d.name == here and local.is_dir()):
+                sources.append((d.name, d / "live", "relayed"))
+    topics = {e.sid: e.topic for e in _iter_logs(r)}
+    rows = []
+    for h, d, src in sources:
+        if host and h != host:
+            continue
+        for w in read_leases(d):
+            state, ts = w.get("state") or "idle", w.get("ts") or 0
+            if not isinstance(ts, (int, float)):
+                ts = 0
+            age = now - ts
+            if state == "ended" and age > ENDED_SHOWN or age > LEASE_MAX:
+                continue
+            # Here a lease can be checked against its process: one gone without SessionEnd exited
+            if src == "here" and state in ("working", "waiting", "idle") and w.get("pid") and not _alive(w["pid"]):
+                state = "exited"
+            rows.append({"host": h, "sid": w["sid"], "sid8": _handle(w["sid"]), "state": state,
+                         "since": _ago(age), "as_of": time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else "",
+                         "source": src, "cwd": w.get("cwd") or "", "topic": topics.get(w["sid"], ""), "_ts": ts})
+    rows.sort(key=lambda x: (_LIVE_ORDER.get(x["state"], 9), -x.pop("_ts")))
+    return {"sessions": rows, "count": len(rows),
+            "note": "relayed rows are as of that host's last publish; on the host itself `sj ctl ls` is live"}
+
+
+def job_specs(r) -> dict[str, dict]:
+    """The specs in the data repo, read the way the runner reads them (bin/sj-job.py)."""
+    out: dict[str, dict] = {}
+    d = r.data / "jobs" if r.data else None
+    if not (d and d.is_dir()):
+        return out
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sj_job", APP / "bin" / "sj-job.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    except (OSError, ImportError, SyntaxError):
+        return out
+    for f in sorted(d.glob("*.toml")):
+        try:
+            s, errs = mod.spec(f)
+        except Exception as e:  # a spec that does not read is shown, not fatal
+            s, errs = {"name": f.stem}, [str(e)]
+        out[f.stem] = {**s, "errors": errs}
+    return out
+
+
+def job_records(r, local: Path | None = None) -> dict[str, dict[str, dict]]:
+    """{job: {run-id: record}}: the archive's copy of every host's, and this machine's own (a record
+    not relayed yet is still a run). One run read twice is one run."""
+    recs: dict[str, dict[str, dict]] = {}
+    places = [r.chats.glob("*/jobs/*/*.run")] if r.chats else []
+    places.append(((local or run_dir()) / "jobs").glob("*/*.run"))
+    for it in places:
+        for f in it:
+            try:
+                rec = json.loads(f.read_text(errors="replace"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(rec, dict) and rec.get("run"):
+                recs.setdefault(rec.get("job") or f.parent.name, {})[rec["run"]] = rec
+    return recs
+
+
+def core_jobs(r=None, job: str | None = None, runs: int = 5) -> dict:
+    r = r or roots()
+    specs, recs = job_specs(r), job_records(r)
+    out = []
+    for name in sorted(set(specs) | set(recs)):
+        if job and name != job:
+            continue
+        s = specs.get(name, {})
+        rs = sorted(recs.get(name, {}).values(), key=lambda x: x.get("start", ""), reverse=True)[:max(runs, 0)]
+        out.append({
+            "name": name, "host": s.get("host", ""), "when": s.get("when", ""), "enabled": s.get("enabled"),
+            "errors": s.get("errors", []) if s else ["no spec in the data repo (removed?)"],
+            "runs": [{k: v for k, v in {
+                "run": x.get("run"), "status": x.get("status"), "reason": x.get("reason") or "",
+                "trigger": x.get("trigger"), "host": x.get("host"), "start": x.get("start"), "end": x.get("end"),
+                "sessions": x.get("sessions", []), "result": (x.get("result") or "")[:300],
+                "on_failure": ({"status": x["on_failure"].get("status"),
+                                "result": (x["on_failure"].get("result") or "")[:300]}
+                               if isinstance(x.get("on_failure"), dict) else None),
+                "denied": len(x.get("denied") or []), "cost_usd": x.get("cost_usd"),
+            }.items() if v not in (None, "", [])} for x in rs],
+        })
+    if job and not out:
+        return {"error": f"no job '{job}' (no spec, no runs)", "jobs": []}
+    return {"jobs": out}
+
+
 # ── status (for graceful-degradation visibility) ───────────────────────────────────────────
 
 
@@ -1248,6 +1393,27 @@ def build_server():
         turn number. A session the catalogue knows but this machine has not got locally returns
         {"error": "no transcript in this archive", "host": …} — look on that host, don't retry."""
         return _with_timeout(lambda: core_search_within(ref, query, context))
+
+    @mcp.tool()
+    def sj_live(host: str | None = None) -> dict:
+        """Which agent sessions are live on which machine: waiting (at a permission prompt — a
+        human is needed), working, idle, exited (its process went without saying so), ended.
+
+        Each row: host, sid8, state, since (how long in that state), as_of, source, cwd, topic.
+        source 'here' is read on this machine; 'relayed' is a snapshot from that host's last
+        publish, so a relayed 'working' may be stale. Read-only: to look at or steer an agent, use
+        `sj ctl` on the host it runs on. Filter with host=."""
+        return _with_timeout(lambda: core_live(None, host))
+
+    @mcp.tool()
+    def sj_jobs(job: str | None = None, runs: int = 5) -> dict:
+        """Scheduled agent runs (jobs): each job's host and schedule, and its last `runs` runs —
+        status (ok, failed, timeout, skipped), reason, start/end, sessions, the start of the last
+        reply, what an on_failure session found, how many tool calls the profile denied.
+
+        A run's sessions are ordinary archived sessions: sj_get pulls one in. Read-only: starting a
+        run is `sj job run <name>` on its host. Filter with job=."""
+        return _with_timeout(lambda: core_jobs(None, job, runs))
 
     @mcp.tool()
     def sj_status() -> dict:
