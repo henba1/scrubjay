@@ -30,6 +30,10 @@
 # timeout, skipped), exit codes, sessions, the last reply, usage, and every tool call the profile
 # denied, so a gap in the allow-list shows. It and the raw stream travel like transcripts, to
 # <archive>/<host>/jobs/<job>/. `notify` gets the record on stdin after every run.
+#
+# `on_failure`, if the spec has one, is a prompt for a fresh session after a failed or timed-out run
+# (the run's own session may be dead). It still holds the lock, sees SCRUBJAY_FAILED_RECORD and
+# SCRUBJAY_FAILED_STREAM, and has its own timeout; the record gains an `on_failure` field before notify.
 set -uo pipefail
 
 APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,6 +44,7 @@ CLAUDE_BIN="${SJ_JOB_CLAUDE:-claude}"          # tests point these at stubs
 SYSTEMCTL="${SJ_JOB_SYSTEMCTL:-systemctl}"
 UNIT_DIR="${SJ_JOB_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 NOTIFY_TIMEOUT=120
+ONFAIL_TIMEOUT="${SJ_JOB_ONFAIL_TIMEOUT:-1800}"   # an on_failure session: a report, not the job again
 
 say() { printf 'sj job: %s\n' "$*" >&2; }
 die() { say "$*"; exit "${2:-1}"; }
@@ -87,6 +92,25 @@ ship() {  # ship <file> <relpath>
   [ -f "$impl" ] || return 0
   ( # shellcheck source=/dev/null
     . "$impl" && transport_ship "$1" "$2" ) >/dev/null 2>&1
+}
+
+# ---- on_failure: a fresh session, told where the failed run's evidence is; its outcome joins the record
+run_on_failure() {  # run_on_failure <spec> <record> <work> <cwd> <out-stream> <failed-stream> <env…>
+  local s="$1" rec="$2" work="$3" cwd="$4" out="$5" failed="$6"; shift 6
+  local fsid rc w a=() envs=("$@")
+  fsid="$(new_uuid)" || return 0
+  mkdir -p "$work"
+  while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" "$fsid" "$(jf "$s" .on_failure)")
+  ( cd "$cwd" 2>/dev/null || cd "$HOME" || exit
+    export "${envs[@]}" SCRUBJAY_JOB_SESSION="$fsid" SCRUBJAY_FAILED_RECORD="$rec" SCRUBJAY_FAILED_STREAM="$failed"
+    sj_timeout "$ONFAIL_TIMEOUT" "${a[@]}" ) > "$out" 2>> "$work/on_failure.stderr.log" </dev/null
+  rc=$?
+  local result; result="$(jq -rs 'map(select(.type? == "result")) | last | .result // ""' "$out" 2>/dev/null)"
+  jq --arg sid "$fsid" --argjson rc "$rc" --arg result "$result" \
+    '.on_failure = {session: $sid, exit_code: $rc, result: $result,
+       status: (if $rc == 0 then "ok" elif ($rc == 124 or $rc == 137) then "timeout" else "failed" end)}' \
+    "$rec" > "$rec.tmp" && mv -f "$rec.tmp" "$rec"
+  rm -f "$rec.tmp"
 }
 
 cmd_list() {
@@ -164,6 +188,10 @@ cmd_run() {
       printf '  then: timeout %s ' "$tsec"; printf '%q ' "${a[@]}"; echo
     done
     echo "# record → $(sj_pretty_path "$rec") → archive $here/jobs/$n/$rid.run"
+    if [ -n "$(jf "$s" .on_failure)" ]; then
+      a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" '<new-session-uuid>' "$(jf "$s" .on_failure)")
+      printf '# on failure or timeout: timeout %s ' "$ONFAIL_TIMEOUT"; printf '%q ' "${a[@]}"; echo
+    fi
     [ -n "$(jf "$s" .notify)" ] && echo "# notify: $(jf "$s" .notify) < record"
     return 0
   fi
@@ -215,6 +243,11 @@ cmd_run() {
   python3 "$APP/bin/sj-job.py" record "$dir/.$rid.meta" "$stream" > "$rec.tmp" 2>/dev/null && mv -f "$rec.tmp" "$rec" \
     || printf '%s\n' "$meta" > "$rec"
   rm -f "$dir/.$rid.meta" "$rec.tmp"
+  status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"
+  if [ -n "$(jf "$s" .on_failure)" ] && { [ "$status" = failed ] || [ "$status" = timeout ]; }; then
+    run_on_failure "$s" "$rec" "$work" "$cwd" "$dir/$rid.on_failure.stream" "$stream" "${env[@]}"
+    [ -s "$dir/$rid.on_failure.stream" ] && ship "$dir/$rid.on_failure.stream" "$here/jobs/$n/$rid.on_failure.stream"
+  fi
   ship "$rec" "$here/jobs/$n/$rid.run"
   [ -s "$stream" ] && ship "$stream" "$here/jobs/$n/$rid.stream"
 

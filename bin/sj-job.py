@@ -8,7 +8,7 @@
   sj-job.py record <meta.json> <stream>      the run record: meta + what the stream-json says
 
 A spec is authored config in <data>/jobs/<name>.toml. Every path in it may start with ~, and
-`{cwd}` in pre/notify/turns expands to the job's folder. Errors go to stderr, one per line, exit 2.
+`{cwd}` in pre/notify/turns/on_failure expands to the job's folder. Errors go to stderr, one per line, exit 2.
 Standard library only (tomllib: Python 3.11+).
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     s = dict(raw)
     # Every scalar has one type; a wrong one is named here, never a traceback further down.
     for k in ("name", "description", "host", "cwd", "harness", "model", "effort", "when", "prompt",
-              "profile", "permission_mode", "notify"):
+              "profile", "permission_mode", "notify", "on_failure"):
         if k in s and not isinstance(s[k], str):
             errs.append(f"'{k}' must be a string")
             s.pop(k)
@@ -101,6 +101,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         "profile": profile, "permission_mode": mode,
         "pre": [sub(x) for x in pre], "notify": sub(s.get("notify", "")),
         "turns": [sub(t["prompt"]) for t in turns],
+        "on_failure": sub(s.get("on_failure", "")),
         "enabled": s.get("enabled", True) is True,
     }
     known = set(out) | {"profile"}
