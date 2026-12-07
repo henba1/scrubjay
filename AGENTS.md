@@ -123,7 +123,10 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
 - `bin/sj-projects.sh` — project links (`<data>/projects/<host>.tsv`): which projects are one, and from
   when. Applied at read time by the viewer as each session's `lane` and `line`; the catalogue keeps
   what it recorded. Tests: `tests/test_projects.sh`.
-- `mcp/sjmcp_server.py` — the read-only archive MCP server (`uv run --script`).
+- `mcp/sjmcp_server.py` — the read-only archive MCP server (`uv run --script`). Besides the archive
+  tools, `sj_live` (leases: here read live, other hosts as relayed) and `sj_jobs` (run records) let a
+  supervising agent check on others without a shell; `view/sj_view.py` shares their readers
+  (`read_leases`, `job_specs`, `job_records`). Tests: `tests/test_sjmcp.sh`, `tests/test_sjmcp_live.sh`.
   `bin/sjmcp-serve.sh` is its receiver-side forced command, and also answers `resolve`/`fetch` over
   `$SSH_ORIGINAL_COMMAND` so write-only `rsync-wg` hosts have a read path for hand-off.
 - `view/` — the session map behind `/sjview`: `sj_view.py`, a stdlib-only local server built on

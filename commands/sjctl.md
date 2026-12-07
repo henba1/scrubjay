@@ -35,5 +35,7 @@ Rules you keep, whatever the user's wording:
 - Sending, interrupting and stopping need the hc keeper (`SCRUBJAY_KEEPER=hc`). Under tmux, `ls`,
   `read`, `wait`, `run` and `stop` work and `send` / `interrupt` are refused: tmux cannot tell an
   idle prompt from a permission dialog.
+- Without a shell, the sjmcp tools `sj_live` (who is waiting/working where) and `sj_jobs` (how the
+  scheduled runs went) show the same picture, read-only.
 - `sj ctl` acts on this machine only. An agent on another host is reached there (`ssh <host> sj ctl …`)
   — ask the user before you do that.
