@@ -375,8 +375,9 @@ out="$(bash "$J" run pipe --dry-run)"
 assert_contains "the dry run shows each step" "$out" "# step fix (after review, when failure)"
 
 : > "$SANDBOX/steps.order"
+rm -f "$HOME/.scrubjay/run/jobs/pipe/"*.run   # one record: two runs in one second sort by their random suffix
 bash "$J" run pipe >/dev/null 2>&1; rc=$?
-rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run)"
 assert_eq "all well: the run is ok" "0 ok" "$rc $(jq -r .status "$rec")"
 assert_eq "  …each step's outcome" "review=ok lint=ok fix=not_run report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
 assert_eq "  …why fix did not run" "nothing it depends on failed" "$(jq -r '.steps[] | select(.id == "fix") | .reason' "$rec")"
@@ -390,13 +391,15 @@ assert_eq "  …denied calls name their step" "review" "$(jq -r '[.denied[] | se
 rid="$(jq -r .run "$rec")"
 check "  …each step's stream is relayed" test -s "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/pipe/$rid.step-report.stream"
 
+rm -f "$HOME/.scrubjay/run/jobs/pipe/"*.run   # one record: two runs in one second sort by their random suffix
 STUB_STEP_FAIL=review bash "$J" run pipe >/dev/null 2>&1; rc=$?
-rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run)"
 assert_eq "a step fails: the run failed, saying which" "1 failed step review: claude exited 3" "$rc $(jq -r '"\(.status) \(.reason)"' "$rec")"
 assert_eq "  …the failure step ran, and the always one" "review=failed lint=ok fix=ok report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
 
+rm -f "$HOME/.scrubjay/run/jobs/pipe/"*.run   # one record: two runs in one second sort by their random suffix
 STUB_JOB=fail bash "$J" run pipe >/dev/null 2>&1
-rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run)"
 assert_eq "the job's own prompt fails: success steps do not run, always does" \
   "review=not_run lint=not_run fix=not_run report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
 assert_contains "  …and the run is failed for the prompt" "$(jq -r .reason "$rec")" "claude exited 3 (prompt)"
