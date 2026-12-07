@@ -125,6 +125,76 @@ notify_cmd() {  # notify_cmd <spec>
   else printf 'bash %q job' "$APP/bin/sj-notify.sh"; fi
 }
 
+# ---- [[steps]]: more sessions after the job's own (the step "main"), in waves -------------------------
+# A wave is every step whose dependencies have all finished; its steps run side by side, and the next
+# wave starts when all of them have. A step whose `when` does not hold against its dependencies is
+# not_run, which counts as finished. Plain processes, whatever the keeper: a step is claude -p, with
+# no prompt to steer and no screen to keep. One JSON line per step goes to <steps>, for the record.
+stream_failed() {  # stream_failed <stream> — 0 when claude's last result says it failed
+  [ "$(jq -rs 'map(select(.type? == "result")) | last | .is_error // false' "$1" 2>/dev/null)" = true ]
+}
+step_of() { printf '%s\n' "$1" | awk -F= -v i="$2" '$1 == i {print $2; exit}'; }   # step_of <done> <id>
+
+run_steps() {  # run_steps <spec> <main-status> <dir> <rid> <work> <cwd> <steps-out> <env…>
+  local s="$1" dir="$3" rid="$4" work="$5" cwd="$6" out="$7" done="main=$2"; shift 7
+  local envs=("$@") left=() id d st ok any i
+  while IFS= read -r id; do left+=("$id"); done < <(jf "$s" '.steps[].id')
+  : > "$out"
+  while [ ${#left[@]} -gt 0 ]; do
+    local -a ready=() rest=()
+    for id in "${left[@]}"; do
+      ok=1
+      for d in $(jq -r --arg i "$id" '.steps[] | select(.id == $i) | .depends_on[]' <<<"$s"); do
+        [ -n "$(step_of "$done" "$d")" ] || ok=0
+      done
+      if [ "$ok" = 1 ]; then ready+=("$id"); else rest+=("$id"); fi
+    done
+    [ ${#ready[@]} -gt 0 ] || break   # sj-job.py refuses a cycle; this is only a backstop
+    local -a pids=() wids=() wsids=() wstart=()
+    for id in "${ready[@]}"; do
+      local when deps; when="$(jq -r --arg i "$id" '.steps[] | select(.id == $i) | .when' <<<"$s")"
+      deps="$(jq -r --arg i "$id" '.steps[] | select(.id == $i) | .depends_on | join(" ")' <<<"$s")"
+      ok=1 any=0
+      for d in $deps; do
+        st="$(step_of "$done" "$d")"
+        [ "$st" = ok ] || ok=0
+        case "$st" in failed|timeout) any=1 ;; esac
+      done
+      if { [ "$when" = success ] && [ "$ok" = 0 ]; } || { [ "$when" = failure ] && [ "$any" = 0 ]; }; then
+        jq -nc --arg i "$id" --arg w "$when" --arg d "$deps" \
+          '{id: $i, ran: false, status: "not_run", when: $w, depends_on: ($d | split(" ")),
+            reason: (if $w == "success" then "a step it depends on did not succeed" else "nothing it depends on failed" end)}' >> "$out"
+        done="$done
+$id=not_run"
+        continue
+      fi
+      local ssid tsec a=() w; ssid="$(new_uuid)" || return 0
+      tsec="$(jq -r --arg i "$id" '.steps[] | select(.id == $i) | .timeout_s' <<<"$s")"
+      while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" "$ssid" "$(jq -r --arg i "$id" '.steps[] | select(.id == $i) | .prompt' <<<"$s")")
+      ( cd "$cwd" 2>/dev/null || exit 1
+        export "${envs[@]}" SCRUBJAY_JOB_SESSION="$ssid" SCRUBJAY_STEP="$id"
+        sj_timeout "$tsec" "${a[@]}" ) > "$dir/$rid.step-$id.stream" 2>> "$work/step-$id.stderr.log" </dev/null &
+      pids+=($!) wids+=("$id") wsids+=("$ssid") wstart+=("$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+    done
+    for i in "${!pids[@]}"; do
+      local rc=0 status=ok reason=""; wait "${pids[$i]}" || rc=$?
+      id="${wids[$i]}"
+      case "$rc" in
+        0) stream_failed "$dir/$rid.step-$id.stream" && { status=failed reason="claude reported an error"; } ;;
+        124|137) status=timeout reason="timed out" ;;
+        *) status=failed reason="claude exited $rc" ;;
+      esac
+      jq -nc --arg i "$id" --arg st "$status" --arg r "$reason" --argjson rc "$rc" --arg sid "${wsids[$i]}" \
+        --arg start "${wstart[$i]}" --arg finish "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg stream "$dir/$rid.step-$id.stream" \
+        --argjson spec "$(jq -c --arg i "$id" '.steps[] | select(.id == $i) | {when, depends_on}' <<<"$s")" \
+        '{id: $i, ran: true, status: $st, reason: $r, exit_code: $rc, session: $sid, start: $start, "end": $finish, stream: $stream} + $spec' >> "$out"
+      done="$done
+$id=$status"
+    done
+    left=("${rest[@]+"${rest[@]}"}")
+  done
+}
+
 cmd_list() {
   local n s here; here="$(sj_host)"
   printf '%-28s %-10s %-8s %s\n' JOB HOST STATE WHEN
@@ -199,6 +269,12 @@ cmd_run() {
       a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" "$sid" "$t" resume)
       printf '  then: timeout %s ' "$tsec"; printf '%q ' "${a[@]}"; echo
     done
+    local sj; while IFS= read -r sj; do
+      [ -n "$sj" ] || continue
+      a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" '<new-session-uuid>' "$(jq -r .prompt <<<"$sj")")
+      printf '# step %s (after %s, when %s): timeout %s ' "$(jq -r .id <<<"$sj")" "$(jq -r '.depends_on | join(", ")' <<<"$sj")" \
+        "$(jq -r .when <<<"$sj")" "$(jq -r .timeout_s <<<"$sj")"; printf '%q ' "${a[@]}"; echo
+    done < <(jq -c '.steps[]' <<<"$s")
     echo "# record → $(sj_pretty_path "$rec") → archive $here/jobs/$n/$rid.run"
     if [ -n "$(jf "$s" .on_failure)" ]; then
       a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" '<new-session-uuid>' "$(jf "$s" .on_failure)")
@@ -242,6 +318,10 @@ cmd_run() {
         *) status=failed reason="claude exited $rc ($stage)" ;;
       esac
     fi
+    if [ "$(jf "$s" '.steps | length')" -gt 0 ]; then
+      local mst="$status"; [ "$mst" = ok ] && stream_failed "$stream" && mst=failed
+      run_steps "$s" "$mst" "$dir" "$rid" "$work" "$cwd" "$dir/.$rid.steps" "${env[@]}"
+    fi
   fi
   end="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$dir"
@@ -252,9 +332,9 @@ cmd_run() {
     '{job:$job, run:$run, host:$host, trigger:$trigger, start:$start, "end":$finish, status:$status,
       reason:$reason, session:$session, cwd:$cwd, model:$model, exit_codes:$codes, stderr:$stderr}')"
   printf '%s' "$meta" > "$dir/.$rid.meta"
-  python3 "$APP/bin/sj-job.py" record "$dir/.$rid.meta" "$stream" > "$rec.tmp" 2>/dev/null && mv -f "$rec.tmp" "$rec" \
+  python3 "$APP/bin/sj-job.py" record "$dir/.$rid.meta" "$stream" "$dir/.$rid.steps" > "$rec.tmp" 2>/dev/null && mv -f "$rec.tmp" "$rec" \
     || printf '%s\n' "$meta" > "$rec"
-  rm -f "$dir/.$rid.meta" "$rec.tmp"
+  rm -f "$dir/.$rid.meta" "$dir/.$rid.steps" "$rec.tmp"
   status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"
   if [ -n "$(jf "$s" .on_failure)" ] && { [ "$status" = failed ] || [ "$status" = timeout ]; }; then
     run_on_failure "$s" "$rec" "$work" "$cwd" "$dir/$rid.on_failure.stream" "$stream" "${env[@]}"
@@ -262,6 +342,7 @@ cmd_run() {
   fi
   ship "$rec" "$here/jobs/$n/$rid.run"
   [ -s "$stream" ] && ship "$stream" "$here/jobs/$n/$rid.stream"
+  local f; for f in "$dir/$rid".step-*.stream; do [ -s "$f" ] && ship "$f" "$here/jobs/$n/${f##*/}"; done
 
   local nfy; nfy="$(notify_cmd "$s")"
   if [ -n "$nfy" ]; then
@@ -271,6 +352,7 @@ cmd_run() {
       || say "notify failed (see $(sj_pretty_path "$dir/notify.log"))"
   fi
   status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"
+  reason="$(jq -r '.reason // ""' "$rec" 2>/dev/null || echo "$reason")"
   say "$n · $rid · $status${reason:+ · $reason}"
   case "$status" in ok|skipped) return 0 ;; timeout) return 124 ;; *) return 1 ;; esac
 }

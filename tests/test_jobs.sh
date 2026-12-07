@@ -40,6 +40,11 @@ cat > "$SANDBOX/stubbin/claude" <<'EOF'
 printf '%s\n' "$*" >> "$SANDBOX/claude.calls"
 printf 'job=%s run=%s trigger=%s dir=%s push=%s parent=%s failed=%s fstream=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" "${SCRUBJAY_FAILED_RECORD:-}" "${SCRUBJAY_FAILED_STREAM:-}" >> "$SANDBOX/claude.env"
 [ -n "${SCRUBJAY_FAILED_RECORD:-}" ] && STUB_JOB="${STUB_ONFAIL:-ok}"   # the on_failure session
+if [ -n "${SCRUBJAY_STEP:-}" ]; then                                      # a [[steps]] session
+  echo "${SCRUBJAY_STEP} $(date +%s%N)" >> "$SANDBOX/steps.order"
+  case " ${STUB_STEP_FAIL:-} " in *" $SCRUBJAY_STEP "*) STUB_JOB=fail ;; *) STUB_JOB=ok ;; esac
+  STUB_RESULT="step $SCRUBJAY_STEP said so"
+fi
 sid=""; prev=""; for a in "$@"; do case "$prev" in --session-id|--resume) sid="$a" ;; esac; prev="$a"; done
 case "${STUB_JOB:-ok}" in slow) sleep 30 ;; fail) echo boom >&2; exit 3 ;; esac
 echo '{"type":"system","subtype":"init","session_id":"'"$sid"'"}'
@@ -307,5 +312,93 @@ check "every run here, once (archive + local copy folded)" test "$(jq .runs <<<"
 assert_eq "newest first"         "true" "$(jq -r .sorted <<<"$out")"
 assert_eq "the spec's when"      "Mon..Fri *-*-* 05:30:00" "$(jq -r .when <<<"$out")"
 assert_eq "the node's job"       "daily schedule" "$(jq -r '"\(.job) \(.trigger)"' <<<"$out")"
+
+section "[[steps]]: more sessions after the job's own, by dependency and outcome"
+bad() { printf 'host="testhost"\ncwd="/x"\nwhen="daily"\nprompt="p"\n%s\n' "$2" > "$jobs/$1.toml"; }
+bad s-dep '[[steps]]
+id = "a"
+prompt = "x"
+depends_on = ["nope"]'
+assert_contains "a dependency that is no step" "$(. "$APP/bin/lib.sh"; sj_job_get s-dep 2>&1 >/dev/null)" "depends on 'nope', which is no step"
+bad s-cycle '[[steps]]
+id = "a"
+prompt = "x"
+depends_on = ["b"]
+[[steps]]
+id = "b"
+prompt = "y"
+depends_on = ["a"]'
+assert_contains "a circle" "$(. "$APP/bin/lib.sh"; sj_job_get s-cycle 2>&1 >/dev/null)" "in a circle: a, b"
+bad s-main '[[steps]]
+id = "main"
+prompt = "x"
+when = "sometimes"'
+out="$(. "$APP/bin/lib.sh"; sj_job_get s-main 2>&1 >/dev/null)"
+assert_contains "'main' is the job's own prompt, not an id" "$out" "and not 'main'"
+bad s-when '[[steps]]
+id = "a"
+prompt = "x"
+when = "sometimes"'
+assert_contains "when is success, failure or always" "$(. "$APP/bin/lib.sh"; sj_job_get s-when 2>&1 >/dev/null)" "when 'sometimes'"
+rm -f "$jobs"/s-*.toml
+
+cat > "$jobs/pipe.toml" <<EOF
+host = "testhost"
+cwd = "$SANDBOX/work"
+when = "daily"
+prompt = "/build"
+notify = "off"
+[[steps]]
+id = "review"
+prompt = "Review what {cwd} holds."
+timeout = "1min"
+[[steps]]
+id = "lint"
+prompt = "Lint it."
+[[steps]]
+id = "fix"
+prompt = "Fix what the review found."
+depends_on = ["review"]
+when = "failure"
+[[steps]]
+id = "report"
+prompt = "Report."
+depends_on = ["review", "lint", "fix"]
+when = "always"
+EOF
+spec="$(. "$APP/bin/lib.sh"; sj_job_get pipe)"
+assert_eq "steps come in an order that runs" "review lint fix report" "$(jq -r '[.steps[].id] | join(" ")' <<<"$spec")"
+assert_eq "depends_on defaults to main, when to success" "main success" "$(jq -r '.steps[1] | "\(.depends_on | join(",")) \(.when)"' <<<"$spec")"
+assert_eq "a step's timeout, else the job's" "60 3600" "$(jq -r '"\(.steps[0].timeout_s) \(.steps[1].timeout_s)"' <<<"$spec")"
+assert_contains "{cwd} expands in a step" "$(jq -r '.steps[0].prompt' <<<"$spec")" "Review what $SANDBOX/work holds."
+out="$(bash "$J" run pipe --dry-run)"
+assert_contains "the dry run shows each step" "$out" "# step fix (after review, when failure)"
+
+: > "$SANDBOX/steps.order"
+bash "$J" run pipe >/dev/null 2>&1; rc=$?
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+assert_eq "all well: the run is ok" "0 ok" "$rc $(jq -r .status "$rec")"
+assert_eq "  …each step's outcome" "review=ok lint=ok fix=not_run report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
+assert_eq "  …why fix did not run" "nothing it depends on failed" "$(jq -r '.steps[] | select(.id == "fix") | .reason' "$rec")"
+o="$(cat "$SANDBOX/steps.order")"
+check "  …review and lint side by side, report after both" bash -c '
+  t() { awk -v s="$1" "\$1 == s {print \$2}" <<<"$2"; }
+  [ "$(t report "$1")" -gt "$(t review "$1")" ] && [ "$(t report "$1")" -gt "$(t lint "$1")" ]' _ "$o"
+assert_eq "  …a fresh session each, all in the record" "4 4" "$(jq -r '"\(.sessions | length) \([.sessions[]] | unique | length)"' "$rec")"
+assert_eq "  …the result is the last step's that spoke" "step report said so" "$(jq -r .result "$rec")"
+assert_eq "  …denied calls name their step" "review" "$(jq -r '[.denied[] | select(.step)][0].step' "$rec")"
+rid="$(jq -r .run "$rec")"
+check "  …each step's stream is relayed" test -s "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/pipe/$rid.step-report.stream"
+
+STUB_STEP_FAIL=review bash "$J" run pipe >/dev/null 2>&1; rc=$?
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+assert_eq "a step fails: the run failed, saying which" "1 failed step review: claude exited 3" "$rc $(jq -r '"\(.status) \(.reason)"' "$rec")"
+assert_eq "  …the failure step ran, and the always one" "review=failed lint=ok fix=ok report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
+
+STUB_JOB=fail bash "$J" run pipe >/dev/null 2>&1
+rec="$(ls "$HOME/.scrubjay/run/jobs/pipe/"*.run | tail -n 1)"
+assert_eq "the job's own prompt fails: success steps do not run, always does" \
+  "review=not_run lint=not_run fix=not_run report=ok" "$(jq -r '[.steps[] | "\(.id)=\(.status)"] | join(" ")' "$rec")"
+assert_contains "  …and the run is failed for the prompt" "$(jq -r .reason "$rec")" "claude exited 3 (prompt)"
 
 finish

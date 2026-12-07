@@ -39,6 +39,10 @@ enabled = true                            # false: install skips it
 
 [[turns]]                                 # optional follow-ups, same session (--resume)
 prompt  = "Check what you made against the brief, and fix what does not match."
+
+[[steps]]                                 # optional: more sessions after this one (Steps, below)
+id      = "review"
+prompt  = "Review the drafts in {cwd}/out against the brief."
 ```
 
 `~` and `{cwd}` expand. A spec that does not read is refused with every problem named
@@ -52,16 +56,58 @@ prompt  = "Check what you made against the brief, and fix what does not match."
 3. It runs `pre`, then
    `claude -p --session-id <uuid> --model … --effort … --settings <profile> --permission-mode dontAsk --output-format stream-json --verbose "<prompt>"`
    under the timeout, then each `[[turns]]` prompt with `--resume <uuid>`.
-4. It writes the record. If the run failed or timed out and the spec has `on_failure`, it starts
+4. It runs the `[[steps]]`, if any ([Steps](#steps)).
+5. It writes the record. If the run failed or timed out and the spec has `on_failure`, it starts
    that prompt in a **new** session (the run's own may be dead), still under the lock, with a timeout
    of 30 minutes (`SJ_JOB_ONFAIL_TIMEOUT`, in seconds). That session also sees
    `SCRUBJAY_FAILED_RECORD` and `SCRUBJAY_FAILED_STREAM`, and the run's `pre.log` and `stderr.log` are
    in `$SCRUBJAY_JOB_DIR`. Its outcome joins the record as `on_failure`. A skipped run starts none.
-5. It relays the record and pipes it to `notify` ([Notify](#notify)).
+6. It relays the record and pipes it to `notify` ([Notify](#notify)).
 
 The agent sees `SCRUBJAY_JOB`, `SCRUBJAY_RUN`, `SCRUBJAY_TRIGGER` (`manual` or `schedule`) and
 `SCRUBJAY_JOB_DIR`, a scratch folder for this run. Phone pushes and the bell are off for it, because
 `notify` is how a job reports.
+
+## Steps
+
+`[[steps]]` turns a job into a small pipeline. Each step is a **fresh** session (`claude -p`, same
+model, profile and permission mode), started in `cwd` once the steps it depends on have finished.
+`main` is the job's own prompt with its turns.
+
+```toml
+[[steps]]
+id         = "review"                     # lower-case, digits, '-'; not "main"
+prompt     = "Review what {cwd} holds."
+depends_on = ["main"]                     # the default
+when       = "success"                    # success (the default) | failure | always
+timeout    = "30min"                      # the default is the job's
+
+[[steps]]
+id         = "fix"
+prompt     = "Fix what the review found."
+depends_on = ["review"]
+when       = "failure"                    # only when review failed or timed out
+
+[[steps]]
+id         = "report"
+prompt     = "Write up the run."
+depends_on = ["review", "fix"]
+when       = "always"
+```
+
+- Steps whose dependencies have all finished run **side by side**. The next wave starts when the
+  whole wave has finished.
+- `when` is checked against a step's dependencies. `success` needs all of them `ok`. `failure`
+  needs one of them `failed` or `timeout`. A step that does not run is `not_run` and counts as
+  finished, so an `always` step after it still runs.
+- Steps share `$SCRUBJAY_JOB_DIR` for hand-offs. Each also sees `SCRUBJAY_STEP` (its id) and
+  `SCRUBJAY_JOB_SESSION` (its own session id).
+- A step that fails makes the run `failed` (or `timeout`), with `reason: step <id>: …`, even when
+  a `failure` step has handled it. `on_failure` and `notify` follow from that.
+- An unknown dependency or a circle refuses the spec. `sj job run <name> --dry-run` shows the steps
+  in an order that runs.
+
+Steps are plain processes under every keeper. A step has no prompt to answer and no screen to keep.
 
 ## Notify
 
@@ -103,7 +149,8 @@ find a gap in the allow-list after the first runs.
 
 `~/.scrubjay/run/jobs/<job>/<run-id>.run` on the runner. They are relayed with the transcripts to
 `<archive>/<host>/jobs/<job>/`, with the raw stream-json next to them as `<run-id>.stream` (and
-`<run-id>.on_failure.stream` when an `on_failure` session ran).
+`<run-id>.on_failure.stream` when an `on_failure` session ran, `<run-id>.step-<id>.stream` for each
+step that ran).
 
 | field | |
 |---|---|
@@ -111,10 +158,11 @@ find a gap in the allow-list after the first runs.
 | `reason` | why it is not `ok` |
 | `start`, `end`, `trigger` | |
 | `sessions`, `exit_codes` | one per claude call |
-| `result` | the last reply |
+| `result` | the last reply: the last step's that had one, else the job's own |
 | `usage`, `cost_usd` | summed over the calls |
-| `denied` | tool calls the settings refused |
+| `denied` | tool calls the settings refused (with `step` when a step made them) |
 | `stderr` | the last 2 KB |
+| `steps` | with `[[steps]]`: each step's `id`, `status` (`ok`, `failed`, `timeout`, `not_run`), `reason`, `session`, `start`, `end`, `result`, `cost_usd` |
 | `on_failure` | only after an `on_failure` session: its `session`, `status`, `exit_code` and last reply (`result`) |
 
 Status is `failed` when claude reports an error result, whatever its exit code was. The extension is
@@ -153,6 +201,5 @@ links to its sessions. The **job** filter limits the map to the sessions a job s
   job waits in a queue until a new window opens or the current one has room. An optional cheap
   "opener" job lines windows up with the day, and per-job budgets keep batch work from using up
   interactive capacity.
-- **Several agents.** `[[agents]]` stages share `$SCRUBJAY_JOB_DIR`, either in order or in parallel
-  with a join step. A long task carries on in a successor session from a hand-off note. The viewer
-  then shows a run's agents in order.
+- **Long steps.** A long task carries on in a successor session from a hand-off note. The viewer
+  shows a run's steps in order.

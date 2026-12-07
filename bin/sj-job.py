@@ -5,10 +5,12 @@
 """The parts of bin/sj-job.sh that want a real parser: job specs (TOML) and run records (JSON).
 
   sj-job.py spec <file.toml>                 the spec, checked and expanded, as one JSON object
-  sj-job.py record <meta.json> <stream>      the run record: meta + what the stream-json says
+  sj-job.py record <meta.json> <stream> [<steps>]
+                                             the run record: meta + what the stream-json says, and
+                                             each [[steps]] entry's outcome (one JSON line a step)
 
 A spec is authored config in <data>/jobs/<name>.toml. Every path in it may start with ~, and
-`{cwd}` in pre/notify/turns/on_failure expands to the job's folder. Errors go to stderr, one per line, exit 2.
+`{cwd}` in pre/notify/turns/on_failure/steps expands to the job's folder. Errors go to stderr, one per line, exit 2.
 Standard library only (tomllib: Python 3.11+).
 """
 from __future__ import annotations
@@ -20,6 +22,8 @@ import sys
 from pathlib import Path
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+STEP_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+WHEN = {"success", "failure", "always"}
 HARNESSES = {"claude"}                      # v1: the runner builds claude -p commands only
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 MODES = {"dontAsk", "acceptEdits", "plan", "manual"}   # never bypassPermissions or auto
@@ -93,6 +97,8 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     if not (isinstance(turns, list) and all(isinstance(t, dict) and isinstance(t.get("prompt"), str) for t in turns)):
         errs.append("each [[turns]] entry needs a 'prompt'")
         turns = []
+    steps, step_errs = _steps(s.get("steps", []), tsec or 0, sub)
+    errs += step_errs
     out = {
         "name": name, "file": str(path), "description": s.get("description", ""),
         "host": s.get("host", ""), "cwd": cwd, "harness": harness,
@@ -102,6 +108,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         "pre": [sub(x) for x in pre], "notify": sub(s.get("notify", "")),
         "turns": [sub(t["prompt"]) for t in turns],
         "on_failure": sub(s.get("on_failure", "")),
+        "steps": steps,
         "enabled": s.get("enabled", True) is True,
     }
     known = set(out) | {"profile"}
@@ -109,6 +116,66 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         if k not in known:
             errs.append(f"unknown key '{k}'")
     return out, errs
+
+
+def _steps(raw, job_timeout: int, sub) -> tuple[list[dict], list[str]]:
+    """[[steps]]: more sessions after the job's own prompt (the step "main"), each a fresh session,
+    started once the steps it depends on have finished and its `when` holds against them: success
+    (all of them ok), failure (one of them failed or timed out) or always. Returned in an order
+    where a step comes after everything it depends on; a cycle or an unknown dependency is an error."""
+    errs: list[str] = []
+    if not isinstance(raw, list) or not all(isinstance(x, dict) for x in raw):
+        return [], ["[[steps]] entries are tables"]
+    out: dict[str, dict] = {}
+    for i, st in enumerate(raw, 1):
+        sid = st.get("id")
+        where = f"step {sid or i}"
+        if not isinstance(sid, str) or not STEP_ID.match(sid) or sid == "main":
+            errs.append(f"{where}: 'id' is required: lower-case letters, digits, '-' (and not 'main')")
+            continue
+        if sid in out:
+            errs.append(f"{where}: the id is used twice")
+            continue
+        if not isinstance(st.get("prompt"), str) or not st["prompt"].strip():
+            errs.append(f"{where}: 'prompt' is required")
+            continue
+        deps = st.get("depends_on", ["main"])
+        if isinstance(deps, str):
+            deps = [deps]
+        if not (isinstance(deps, list) and deps and all(isinstance(d, str) for d in deps)):
+            errs.append(f"{where}: 'depends_on' is a list of step ids")
+            deps = ["main"]
+        when = st.get("when", "success")
+        if when not in WHEN:
+            errs.append(f"{where}: when '{when}': one of {', '.join(sorted(WHEN))}")
+            when = "success"
+        t = st.get("timeout")
+        ts = seconds(t) if isinstance(t, (str, int)) and not isinstance(t, bool) else (job_timeout if t is None else None)
+        if not ts:
+            errs.append(f"{where}: timeout '{t}': a number with s, min or h")
+            ts = job_timeout
+        for k in st:
+            if k not in ("id", "prompt", "depends_on", "when", "timeout"):
+                errs.append(f"{where}: unknown key '{k}'")
+        out[sid] = {"id": sid, "prompt": sub(st["prompt"]), "depends_on": deps, "when": when, "timeout_s": ts}
+    for st in out.values():
+        for d in st["depends_on"]:
+            if d != "main" and d not in out:
+                errs.append(f"step {st['id']}: depends on '{d}', which is no step")
+    # Dependencies first; what is left over sits on a cycle
+    order: list[dict] = []
+    done = {"main"}
+    left = [st for st in out.values() if all(d == "main" or d in out for d in st["depends_on"])]
+    while left:
+        ready = [st for st in left if all(d in done for d in st["depends_on"])]
+        if not ready:
+            errs.append("steps depend on each other in a circle: " + ", ".join(st["id"] for st in left))
+            break
+        for st in ready:
+            order.append(st)
+            done.add(st["id"])
+        left = [st for st in left if st["id"] not in done]
+    return order, errs
 
 
 def _events(stream: Path):
@@ -125,10 +192,7 @@ def _events(stream: Path):
         return
 
 
-def record(meta: dict, stream: Path) -> dict:
-    """What the run did, from stream-json: one `result` event per claude invocation (the first
-    prompt, then each turn), its session from the `system/init` event before it."""
-    sessions, results, denied = [], [], []
+def _read_stream(stream: Path, sessions: list, results: list, denied: list, step: str = "") -> None:
     for ev in _events(stream):
         if ev.get("type") == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
             if ev["session_id"] not in sessions:
@@ -136,13 +200,42 @@ def record(meta: dict, stream: Path) -> dict:
         elif ev.get("type") == "result":
             results.append(ev)
             for d in ev.get("permission_denials") or []:
-                denied.append({"tool": d.get("tool_name", ""), "input": d.get("tool_input", {})})
+                denied.append({"tool": d.get("tool_name", ""), "input": d.get("tool_input", {}), **({"step": step} if step else {})})
+
+
+def record(meta: dict, stream: Path, steps: Path | None = None) -> dict:
+    """What the run did, from stream-json: one `result` event per claude invocation (the first
+    prompt, then each turn), its session from the `system/init` event before it. With [[steps]],
+    each step's own stream too: the run is failed (or timed out) when any step that ran was, and its
+    result is the last step's that said something."""
+    sessions, results, denied = [], [], []
+    _read_stream(stream, sessions, results, denied)
+    main_results = list(results)
+    step_recs = []
+    for line in (steps.read_text(errors="replace").splitlines() if steps and steps.is_file() else []):
+        try:
+            st = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(st, dict) or not st.get("id"):
+            continue
+        sr: list = []
+        if st.get("ran"):
+            _read_stream(Path(st.get("stream", "")), sessions, sr, denied, st["id"])
+            results.extend(sr)
+            last = sr[-1] if sr else {}
+            if st.get("status") == "ok" and any(r.get("is_error") for r in sr):
+                st["status"], st["reason"] = "failed", "claude reported an error"
+            st["result"] = last.get("result", "")
+            st["cost_usd"] = round(sum(r.get("total_cost_usd") or 0 for r in sr), 4)
+        st.pop("stream", None)
+        step_recs.append(st)
     usage: dict[str, int] = {}
     for r in results:
         for k, v in (r.get("usage") or {}).items():
             if isinstance(v, (int, float)) and not isinstance(v, bool):
                 usage[k] = usage.get(k, 0) + v
-    last = results[-1] if results else {}
+    last = main_results[-1] if main_results else {}
     rec = dict(meta)
     rec["sessions"] = sessions or [s for s in [meta.get("session")] if s]
     rec["turns"] = [{"subtype": r.get("subtype", ""), "is_error": bool(r.get("is_error")),
@@ -152,9 +245,20 @@ def record(meta: dict, stream: Path) -> dict:
     rec["cost_usd"] = round(sum(r.get("total_cost_usd") or 0 for r in results), 4)
     rec["denied"] = denied
     # A run claude finished but called an error is a failure, whatever its exit code said.
-    if rec.get("status") == "ok" and any(r.get("is_error") for r in results):
+    if rec.get("status") == "ok" and any(r.get("is_error") for r in main_results):
         rec["status"] = "failed"
-        rec.setdefault("reason", "claude reported an error")
+        rec["reason"] = rec.get("reason") or "claude reported an error"
+    if step_recs:
+        rec["steps"] = step_recs
+        ran = [st for st in step_recs if st.get("ran")]
+        said = [st for st in ran if st.get("result")]
+        if said:
+            rec["result"] = said[-1]["result"]
+        for bad in ("timeout", "failed"):
+            hit = next((st for st in ran if st.get("status") == bad), None)
+            if hit and rec.get("status") == "ok":
+                rec["status"] = bad
+                rec["reason"] = f"step {hit['id']}: {hit.get('reason') or bad}"
     return rec
 
 
@@ -169,7 +273,7 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) >= 3 and argv[0] == "record":
         meta = json.loads(Path(argv[1]).read_text())
-        print(json.dumps(record(meta, Path(argv[2])), indent=1))
+        print(json.dumps(record(meta, Path(argv[2]), Path(argv[3]) if len(argv) > 3 else None), indent=1))
         return 0
     print(__doc__.strip(), file=sys.stderr)
     return 64

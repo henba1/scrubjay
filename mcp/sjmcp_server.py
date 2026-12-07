@@ -1243,6 +1243,8 @@ def core_jobs(r=None, job: str | None = None, runs: int = 5) -> dict:
                 "on_failure": ({"status": x["on_failure"].get("status"),
                                 "result": (x["on_failure"].get("result") or "")[:300]}
                                if isinstance(x.get("on_failure"), dict) else None),
+                "steps": [{"id": st.get("id"), "status": st.get("status"), **({"reason": st["reason"]} if st.get("reason") else {})}
+                          for st in x.get("steps") or [] if isinstance(st, dict)],
                 "denied": len(x.get("denied") or []), "cost_usd": x.get("cost_usd"),
             }.items() if v not in (None, "", [])} for x in rs],
         })
@@ -1409,7 +1411,8 @@ def build_server():
     def sj_jobs(job: str | None = None, runs: int = 5) -> dict:
         """Scheduled agent runs (jobs): each job's host and schedule, and its last `runs` runs —
         status (ok, failed, timeout, skipped), reason, start/end, sessions, the start of the last
-        reply, what an on_failure session found, how many tool calls the profile denied.
+        reply, each [[steps]] entry's outcome, what an on_failure session found, how many tool
+        calls the profile denied.
 
         A run's sessions are ordinary archived sessions: sj_get pulls one in. Read-only: starting a
         run is `sj job run <name>` on its host. Filter with job=."""

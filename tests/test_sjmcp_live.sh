@@ -35,7 +35,8 @@ run() {  # run <dir> <run-id> <status> <start>
   jq -nc --arg r "$2" --arg s "$3" --arg t "$4" \
     '{job: "nightly", run: $r, status: $s, start: $t, host: "testhost", reason: (if $s == "ok" then "" else "claude exited 1 (prompt)" end),
       result: "Opened https://example.org/pr/1", sessions: ["s1"], denied: [{tool: "Bash"}],
-      on_failure: (if $s == "ok" then null else {status: "ok", result: "Root cause: a token expired."} end)}' > "$1/$2.run"
+      on_failure: (if $s == "ok" then null else {status: "ok", result: "Root cause: a token expired."} end),
+      steps: [{id: "review", status: "ok"}, {id: "fix", status: "not_run", reason: "nothing it depends on failed"}]}' > "$1/$2.run"
 }
 run "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/nightly" 20261201-0300-aaaa ok 2026-12-01T03:00:00Z
 run "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/nightly" 20261202-0300-bbbb failed 2026-12-02T03:00:00Z
@@ -72,6 +73,7 @@ assert_eq "a failed run: its reason" "claude exited 1 (prompt)" "$(jq -r '.jobs.
 assert_eq "  …what on_failure found" "Root cause: a token expired." "$(jq -r '.jobs.jobs[0].runs[1].on_failure.result' <<<"$out")"
 assert_eq "  …and denied calls, counted" "1" "$(jq -r '.jobs.jobs[0].runs[1].denied' <<<"$out")"
 assert_eq "an ok run has no on_failure field" "null" "$(jq -r '.jobs.jobs[0].runs[0].on_failure' <<<"$out")"
+assert_eq "each step's outcome" "review=ok fix=not_run" "$(jq -r '[.jobs.jobs[0].runs[0].steps[] | "\(.id)=\(.status)"] | join(" ")' <<<"$out")"
 assert_eq "runs= caps them" "1" "$(jq -r '.one.jobs[0].runs | length' <<<"$out")"
 assert_contains "an unknown job is an error" "$(jq -r .none.error <<<"$out")" "no job 'nope'"
 
