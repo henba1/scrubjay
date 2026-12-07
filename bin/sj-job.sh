@@ -29,7 +29,9 @@
 # The record, <run>/jobs/<job>/<run-id>.run, says what happened: start, end, status (ok, failed,
 # timeout, skipped), exit codes, sessions, the last reply, usage, and every tool call the profile
 # denied, so a gap in the allow-list shows. It and the raw stream travel like transcripts, to
-# <archive>/<host>/jobs/<job>/. `notify` gets the record on stdin after every run.
+# <archive>/<host>/jobs/<job>/. `notify` gets the record on stdin after every run; a spec without one
+# gets <data>/jobs/notify.sh if that exists, else a phone push for failures and for results with a
+# URL (bin/sj-notify.sh job). `notify = "off"`: nothing.
 #
 # `on_failure`, if the spec has one, is a prompt for a fresh session after a failed or timed-out run
 # (the run's own session may be dead). It still holds the lock, sees SCRUBJAY_FAILED_RECORD and
@@ -113,6 +115,16 @@ run_on_failure() {  # run_on_failure <spec> <record> <work> <cwd> <out-stream> <
   rm -f "$rec.tmp"
 }
 
+# The command that gets the record: the spec's notify; "off" for none; else <data>/jobs/notify.sh, the
+# user's default for every job; else the push (bin/sj-notify.sh job).
+notify_cmd() {  # notify_cmd <spec>
+  local v d; v="$(jf "$1" .notify)"
+  case "$v" in off) return 0 ;; ?*) printf '%s' "$v"; return 0 ;; esac
+  d="$(sj_jobs_dir 2>/dev/null)"
+  if [ -n "$d" ] && [ -f "$d/notify.sh" ]; then printf 'bash %q' "$d/notify.sh"
+  else printf 'bash %q job' "$APP/bin/sj-notify.sh"; fi
+}
+
 cmd_list() {
   local n s here; here="$(sj_host)"
   printf '%-28s %-10s %-8s %s\n' JOB HOST STATE WHEN
@@ -192,7 +204,7 @@ cmd_run() {
       a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" '<new-session-uuid>' "$(jf "$s" .on_failure)")
       printf '# on failure or timeout: timeout %s ' "$ONFAIL_TIMEOUT"; printf '%q ' "${a[@]}"; echo
     fi
-    [ -n "$(jf "$s" .notify)" ] && echo "# notify: $(jf "$s" .notify) < record"
+    [ -n "$(notify_cmd "$s")" ] && echo "# notify: $(notify_cmd "$s") < record"
     return 0
   fi
 
@@ -251,9 +263,11 @@ cmd_run() {
   ship "$rec" "$here/jobs/$n/$rid.run"
   [ -s "$stream" ] && ship "$stream" "$here/jobs/$n/$rid.stream"
 
-  local nfy; nfy="$(jf "$s" .notify)"
+  local nfy; nfy="$(notify_cmd "$s")"
   if [ -n "$nfy" ]; then
-    ( cd "$cwd" 2>/dev/null || cd "$HOME"; export "${env[@]}"; sj_timeout "$NOTIFY_TIMEOUT" bash -c "$nfy" ) < "$rec" >> "$dir/notify.log" 2>&1 \
+    # Push and the bell are off for the agent, not for the report about it.
+    ( cd "$cwd" 2>/dev/null || cd "$HOME"; export "${env[@]}"; unset SCRUBJAY_PUSH SCRUBJAY_NOTIFY
+      sj_timeout "$NOTIFY_TIMEOUT" bash -c "$nfy" ) < "$rec" >> "$dir/notify.log" 2>&1 \
       || say "notify failed (see $(sj_pretty_path "$dir/notify.log"))"
   fi
   status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"

@@ -44,7 +44,7 @@ sid=""; prev=""; for a in "$@"; do case "$prev" in --session-id|--resume) sid="$
 case "${STUB_JOB:-ok}" in slow) sleep 30 ;; fail) echo boom >&2; exit 3 ;; esac
 echo '{"type":"system","subtype":"init","session_id":"'"$sid"'"}'
 err=false; [ "${STUB_JOB:-}" = error ] && err=true
-echo '{"type":"result","subtype":"success","is_error":'"$err"',"num_turns":4,"duration_ms":1200,"result":"Made 2 drafts.","session_id":"'"$sid"'","total_cost_usd":0.5,"usage":{"input_tokens":100,"output_tokens":20},"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push"}}]}'
+echo '{"type":"result","subtype":"success","is_error":'"$err"',"num_turns":4,"duration_ms":1200,"result":"'"${STUB_RESULT:-Made 2 drafts.}"'","session_id":"'"$sid"'","total_cost_usd":0.5,"usage":{"input_tokens":100,"output_tokens":20},"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"git push"}}]}'
 EOF
 chmod +x "$SANDBOX/stubbin/claude"
 export PATH="$SANDBOX/stubbin:$PATH"
@@ -176,6 +176,71 @@ bash "$J" run daily >/dev/null 2>&1
 rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"
 assert_eq "an ok run starts no on_failure" "2" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
 assert_eq "  …and has no on_failure field" "null" "$(jq -r .on_failure "$rec")"
+
+section "a spec without notify: a push for failures and results with a URL, through sj-notify"
+# No real request: curl is a stub that keeps each body. The topic is a secret and must not leak.
+export SJ_NOTIFY_CURL="$SANDBOX/stubbin/curl" SCRUBJAY_NTFY_URL=https://ntfy.example SCRUBJAY_NTFY_TOPIC=sekrit-topic-77
+mkdir -p "$SANDBOX/pushes"
+cat > "$SANDBOX/stubbin/curl" <<'EOF'
+#!/usr/bin/env bash
+n=$(( $(ls "$SANDBOX/pushes" | grep -c '^body\.') + 1 ))
+printf '%s\n' "curl $*" > "$SANDBOX/pushes/args.$n"
+while [ $# -gt 0 ]; do case "$1" in --data-binary) cat "${2#@}" > "$SANDBOX/pushes/body.$n"; shift ;; esac; shift; done
+echo '{"id":"x"}'
+EOF
+chmod +x "$SANDBOX/stubbin/curl"
+pushes() { find "$SANDBOX/pushes" -name 'body.*' | wc -l | tr -d ' '; }
+lastpush() { cat "$SANDBOX/pushes/body.$(pushes)"; }
+sed '/^notify/d; /^on_failure/d; s/^name.*/name = "plain"/' "$jobs/daily.toml" > "$jobs/plain.toml"
+assert_contains "a dry run names the default" "$(bash "$J" run plain --dry-run 2>&1)" "sj-notify.sh job < record"
+
+bash "$J" run plain >/dev/null 2>&1
+assert_eq "an ok run with no URL pushes nothing" "0" "$(pushes)"
+STUB_JOB=fail bash "$J" run plain >/dev/null 2>&1
+assert_eq "a failed run pushes once" "1" "$(pushes)"
+b="$(lastpush)"; rid="$(ls "$HOME/.scrubjay/run/jobs/plain/"*.run | tail -n 1 | xargs jq -r .run)"
+assert_eq "  …titled by job, outcome and host" "job plain failed on testhost" "$(jq -r .title <<<"$b")"
+assert_contains "  …with the reason"           "$(jq -r .message <<<"$b")" "claude exited 3 (prompt)"
+assert_contains "  …and where the record is"   "$(jq -r .message <<<"$b")" "sj job log plain $rid"
+assert_eq "  …at high priority, a dodo"        "4 dodo" "$(jq -r '"\(.priority) \(.tags[0])"' <<<"$b")"
+assert_eq "  …to the configured topic"         "sekrit-topic-77" "$(jq -r .topic <<<"$b")"
+check "the topic is on no command line" bash -c "! grep -rq sekrit-topic-77 '$SANDBOX/pushes'/args.*"
+check "  …and in no log" bash -c "! grep -rq sekrit-topic-77 '$HOME/.scrubjay/run/jobs/plain/'"
+
+STUB_RESULT='Opened https://github.com/o/r/pull/12. See https://ci.example/run/1 too' bash "$J" run plain >/dev/null 2>&1
+b="$(lastpush)"
+assert_eq "an ok run whose reply has a PR pushes" "2" "$(pushes)"
+assert_eq "  …titled done"                    "job plain done on testhost" "$(jq -r .title <<<"$b")"
+assert_contains "  …with the PR, not the first URL" "$(jq -r .message <<<"$b")" "https://github.com/o/r/pull/12"
+assert_eq "  …a tap opens it"                 "https://github.com/o/r/pull/12" "$(jq -r .click <<<"$b")"
+STUB_RESULT='Report at https://example.org/r/9.' bash "$J" run plain >/dev/null 2>&1
+assert_eq "any URL is worth a push, without its full stop" "https://example.org/r/9" "$(lastpush | jq -r .click)"
+
+mkdir -p "$HOME/.scrubjay/run/jobs/plain/.lock"; sleep 300 & holder=$!
+echo "$holder" > "$HOME/.scrubjay/run/jobs/plain/.lock/pid"
+n="$(pushes)"; bash "$J" run plain >/dev/null 2>&1
+assert_eq "a skipped run pushes nothing" "$n" "$(pushes)"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$HOME/.scrubjay/run/jobs/plain/.lock"
+
+top() { sed -i.bak "1a\\
+$1" "$jobs/plain.toml" && rm -f "$jobs/plain.toml.bak"; }   # top-level: [[turns]] ends the file
+top 'on_failure = "/incident-report x"'
+STUB_JOB=fail STUB_RESULT='Root cause: the API token expired.' bash "$J" run plain >/dev/null 2>&1
+assert_contains "the on_failure session's finding is in it" "$(lastpush | jq -r .message)" "on_failure (ok): Root cause: the API token expired."
+SCRUBJAY_QUIET_HOURS=22:00-07:00 SJ_NOTIFY_NOW=03:00 STUB_JOB=fail bash "$J" run plain >/dev/null 2>&1
+assert_eq "in quiet hours it still goes out, silent" "2" "$(lastpush | jq -r .priority)"
+
+n="$(pushes)"; top 'notify = "off"'
+STUB_JOB=fail bash "$J" run plain >/dev/null 2>&1
+assert_eq 'notify = "off" pushes nothing' "$n" "$(pushes)"
+sed -i.bak '/^notify/d' "$jobs/plain.toml" && rm -f "$jobs/plain.toml.bak"
+printf 'cat > %q; echo "push=${SCRUBJAY_PUSH:-unset}" >> %q\n' "$SANDBOX/default-notified.json" "$SANDBOX/default-notified.json.env" > "$jobs/notify.sh"
+STUB_JOB=fail bash "$J" run plain >/dev/null 2>&1
+assert_eq "<data>/jobs/notify.sh replaces the built-in" "$n" "$(pushes)"
+assert_eq "  …and gets the record" "failed" "$(jq -r .status "$SANDBOX/default-notified.json")"
+assert_eq "  …without the agent's push-off" "push=unset" "$(cat "$SANDBOX/default-notified.json.env")"
+rm -rf "$jobs/notify.sh" "$jobs/plain.toml" "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/plain" "$HOME/.scrubjay/run/jobs/plain"
+unset SJ_NOTIFY_CURL SCRUBJAY_NTFY_URL SCRUBJAY_NTFY_TOPIC
 
 section "install writes user units for this host's enabled jobs"
 cp "$jobs/daily.toml" "$jobs/elsewhere.toml"; sed -i.bak 's/^name.*/name = "elsewhere"/; s/^host.*/host = "laptop"/' "$jobs/elsewhere.toml"; rm -f "$jobs/elsewhere.toml.bak"

@@ -8,6 +8,8 @@
 #          sj-notify.sh test       ring the terminal this runs in, now
 #          sj-notify.sh push <sid> <idle|waiting> <pid|-> <cwd|-> <turn-seconds>
 #                                  push to the phone, if nobody is looking (bin/sj-live.sh calls this)
+#          sj-notify.sh job        a job run's record on stdin → one push, if it is worth one
+#                                  (bin/sj-job.sh, for a spec without its own notify)
 #          sj-notify.sh test-push  send a test push now and say whether the server took it
 #          sj-notify.sh health     0 when the ntfy server answers its health check (posts nothing)
 #          sj-notify.sh setup [url]
@@ -218,6 +220,44 @@ claude: $rc}"
   return 0
 }
 
+# job — a job run's record (bin/sj-job.sh) on stdin, as one push: the default `notify` of a spec that
+# names none. Failed and timed-out runs, and ok runs whose last reply carries a URL (a PR, usually);
+# never skipped ones. The record is the only source of a job's outcome: a keeper or an event stream
+# that sees the run's terminal must not push for it again. In quiet hours it goes out at low priority,
+# silent, rather than being dropped: a nightly run is the one nobody would hear about otherwise.
+# 0 when sent or nothing to send; 1 when the server did not take it.
+job() {
+  local rec status url line title body prio tag term
+  rec="$(cat)"
+  status="$(jq -r '.status // ""' <<<"$rec" 2>/dev/null)" || return 0
+  push_on || return 0
+  # The PR the run made, else the first URL in its reply, without trailing punctuation.
+  url="$(jq -r '.result // ""' <<<"$rec" | grep -Eo 'https?://[^[:space:]<>"`]+' | sed 's/[]).,;:!?>*_'"'"']*$//' \
+    | awk '/\/pull\/[0-9]+$/ {print; exit} NR == 1 {first = $0} END {if (NR && first != "") print first}' | head -n 1)"
+  case "$status" in
+    failed)  title="failed";    prio=4; tag=dodo ;;
+    timeout) title="timed out"; prio=4; tag=dodo ;;
+    ok)      [ -n "$url" ] || return 0; title="done"; prio=3; tag=dove ;;
+    *) return 0 ;;
+  esac
+  quiet_now && prio=2
+  title="job $(jq -r '.job // "?"' <<<"$rec") $title on $(jq -r '.host // "?"' <<<"$rec")"
+  line="$(jq -r '.result // ""' <<<"$rec" | awk 'NF {print; exit}' | cut -c1-200)"
+  # One line each: why, what it made or said, what the on_failure session found, where the record is.
+  body="$(jq -r --arg url "$url" --arg line "$line" '[
+      (if .status != "ok" and (.reason // "") != "" then .reason else empty end),
+      (if $url != "" then $url elif $line != "" then $line else empty end),
+      (if .on_failure then "on_failure (\(.on_failure.status // "?")): "
+         + ((.on_failure.result // "") | gsub("\\s+"; " ") | .[0:300] | if . == "" then "no reply" else . end)
+       else empty end),
+      "sj job log \(.job) \(.run)"
+    ] | join("\n")' <<<"$rec")"
+  term="$(ssh_url)"
+  send "$title" "$body" "$prio" "$tag" "${url:-$term}" "$term" && return 0
+  echo "sj-notify: the push server at ${SCRUBJAY_NTFY_URL%/} did not take the job push" >&2
+  return 1
+}
+
 # setup [url] — the config's URL and topic lines replaced in place (the commented examples included),
 # else appended. The topic reaches awk through the environment, not argv, and is never printed: the
 # human reads it from the config in a terminal of their own, so an agent driving this never sees it.
@@ -269,6 +309,9 @@ case "${1:-}" in
   push)
     shift; . "$APP/bin/lib.sh"; sj_load_config
     push "$@" >/dev/null 2>&1 ;;
+  job)
+    . "$APP/bin/lib.sh"; sj_load_config
+    job || exit 1 ;;
   test-push|health)
     . "$APP/bin/lib.sh"; sj_load_config
     if [ -z "${SCRUBJAY_NTFY_URL:-}" ] || [ -z "${SCRUBJAY_NTFY_TOPIC:-}" ]; then

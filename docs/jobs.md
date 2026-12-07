@@ -33,7 +33,7 @@ timeout = "120min"                        # s, min or h; per claude call
 prompt  = "/daily-report"                 # a slash command keeps the work in the project
 profile = "profiles/daily-report.json"    # settings for the run, relative to jobs/
 pre     = ["git -C {cwd} pull --ff-only"] # run first, in cwd; one failing fails the run
-notify  = "{cwd}/scripts/job-notify.sh"   # gets the run record on stdin, after every run
+notify  = "{cwd}/scripts/job-notify.sh"   # gets the run record on stdin, after every run (default below)
 on_failure = "/incident-report daily-report" # a fresh session after a failed or timed-out run
 enabled = true                            # false: install skips it
 
@@ -57,11 +57,28 @@ prompt  = "Check what you made against the brief, and fix what does not match."
    of 30 minutes (`SJ_JOB_ONFAIL_TIMEOUT`, in seconds). That session also sees
    `SCRUBJAY_FAILED_RECORD` and `SCRUBJAY_FAILED_STREAM`, and the run's `pre.log` and `stderr.log` are
    in `$SCRUBJAY_JOB_DIR`. Its outcome joins the record as `on_failure`. A skipped run starts none.
-5. It relays the record and pipes it to `notify`.
+5. It relays the record and pipes it to `notify` ([Notify](#notify)).
 
 The agent sees `SCRUBJAY_JOB`, `SCRUBJAY_RUN`, `SCRUBJAY_TRIGGER` (`manual` or `schedule`) and
 `SCRUBJAY_JOB_DIR`, a scratch folder for this run. Phone pushes and the bell are off for it, because
 `notify` is how a job reports.
+
+## Notify
+
+After every run, the record goes on stdin to the first of:
+
+1. the spec's `notify`, a command run in the job's folder (`notify = "off"`: nothing);
+2. `jobs/notify.sh` in the data repo, your default for every job;
+3. the built-in, `sj-notify.sh job`: a push through your [ntfy server](day-to-day.md#notifications).
+
+The built-in pushes a failed or timed-out run, and an ok run whose last reply has a URL in it. It
+never pushes a skipped one. The push says the job, the outcome and the host, then the reason, the
+PR (else the first URL, else the reply's first line), what the `on_failure` session found, and
+`sj job log <job> <run>`. A tap opens the URL. In quiet hours it still goes out, at low priority and
+without a sound. Without a push server it does nothing.
+
+`notify` gets the job's environment, without the push and bell switches the agent runs with. It has
+two minutes. Its output goes to `notify.log` beside the records.
 
 ## Permissions
 
