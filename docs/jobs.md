@@ -34,6 +34,7 @@ prompt  = "/daily-report"                 # a slash command keeps the work in th
 profile = "profiles/daily-report.json"    # settings for the run, relative to jobs/
 pre     = ["git -C {cwd} pull --ff-only"] # run first, in cwd; one failing fails the run
 notify  = "{cwd}/scripts/job-notify.sh"   # gets the run record on stdin, after every run
+on_failure = "/incident-report daily-report" # a fresh session after a failed or timed-out run
 enabled = true                            # false: install skips it
 
 [[turns]]                                 # optional follow-ups, same session (--resume)
@@ -51,7 +52,12 @@ prompt  = "Check what you made against the brief, and fix what does not match."
 3. It runs `pre`, then
    `claude -p --session-id <uuid> --model … --effort … --settings <profile> --permission-mode dontAsk --output-format stream-json --verbose "<prompt>"`
    under the timeout, then each `[[turns]]` prompt with `--resume <uuid>`.
-4. It writes the record, relays it, and pipes it to `notify`.
+4. It writes the record. If the run failed or timed out and the spec has `on_failure`, it starts
+   that prompt in a **new** session (the run's own may be dead), still under the lock, with a timeout
+   of 30 minutes (`SJ_JOB_ONFAIL_TIMEOUT`, in seconds). That session also sees
+   `SCRUBJAY_FAILED_RECORD` and `SCRUBJAY_FAILED_STREAM`, and the run's `pre.log` and `stderr.log` are
+   in `$SCRUBJAY_JOB_DIR`. Its outcome joins the record as `on_failure`. A skipped run starts none.
+5. It relays the record and pipes it to `notify`.
 
 The agent sees `SCRUBJAY_JOB`, `SCRUBJAY_RUN`, `SCRUBJAY_TRIGGER` (`manual` or `schedule`) and
 `SCRUBJAY_JOB_DIR`, a scratch folder for this run. Phone pushes and the bell are off for it, because
@@ -79,7 +85,8 @@ find a gap in the allow-list after the first runs.
 ## Run records
 
 `~/.scrubjay/run/jobs/<job>/<run-id>.run` on the runner. They are relayed with the transcripts to
-`<archive>/<host>/jobs/<job>/`, with the raw stream-json next to them as `<run-id>.stream`.
+`<archive>/<host>/jobs/<job>/`, with the raw stream-json next to them as `<run-id>.stream` (and
+`<run-id>.on_failure.stream` when an `on_failure` session ran).
 
 | field | |
 |---|---|
@@ -91,6 +98,7 @@ find a gap in the allow-list after the first runs.
 | `usage`, `cost_usd` | summed over the calls |
 | `denied` | tool calls the settings refused |
 | `stderr` | the last 2 KB |
+| `on_failure` | only after an `on_failure` session: its `session`, `status`, `exit_code` and last reply (`result`) |
 
 Status is `failed` when claude reports an error result, whatever its exit code was. The extension is
 `.run`, not `.json`, because the archive tools read `.json` files as transcripts.

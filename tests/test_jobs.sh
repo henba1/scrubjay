@@ -28,6 +28,7 @@ pre     = ["echo pre-ran > {cwd}/pre.txt", """if true; then
   echo multi >> {cwd}/pre.txt
 fi"""]
 notify  = "cat > $SANDBOX/notified.json"
+on_failure = "/incident-report job-failure {cwd}"
 [[turns]]
 prompt  = "Re-check the batch in {cwd}."
 EOF
@@ -37,7 +38,8 @@ mkdir -p "$SANDBOX/stubbin"
 cat > "$SANDBOX/stubbin/claude" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SANDBOX/claude.calls"
-printf 'job=%s run=%s trigger=%s dir=%s push=%s parent=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" >> "$SANDBOX/claude.env"
+printf 'job=%s run=%s trigger=%s dir=%s push=%s parent=%s failed=%s fstream=%s\n' "${SCRUBJAY_JOB:-}" "${SCRUBJAY_RUN:-}" "${SCRUBJAY_TRIGGER:-}" "${SCRUBJAY_JOB_DIR:-}" "${SCRUBJAY_PUSH:-}" "${CLAUDECODE:-}${CLAUDE_CODE_SESSION_ID:-}" "${SCRUBJAY_FAILED_RECORD:-}" "${SCRUBJAY_FAILED_STREAM:-}" >> "$SANDBOX/claude.env"
+[ -n "${SCRUBJAY_FAILED_RECORD:-}" ] && STUB_JOB="${STUB_ONFAIL:-ok}"   # the on_failure session
 sid=""; prev=""; for a in "$@"; do case "$prev" in --session-id|--resume) sid="$a" ;; esac; prev="$a"; done
 case "${STUB_JOB:-ok}" in slow) sleep 30 ;; fail) echo boom >&2; exit 3 ;; esac
 echo '{"type":"system","subtype":"init","session_id":"'"$sid"'"}'
@@ -77,6 +79,8 @@ assert_contains "the profile as settings"  "$out" "--settings $jobs/profiles/p.j
 assert_contains "dontAsk, stream-json"     "$out" "--permission-mode dontAsk --output-format stream-json --verbose"
 assert_contains "the prompt last"          "$out" "/daily-outreach"
 assert_contains "the turn resumes it"      "$out" "then: timeout 120 claude -p --resume "
+assert_contains "on_failure: a fresh session" "$out" "# on failure or timeout: timeout 1800 claude -p --session-id \\<new-session-uuid\\>"
+assert_contains "  …with {cwd} expanded"   "$out" "/incident-report\\ job-failure\\ $SANDBOX/work"
 assert_contains "the job env"              "$out" "SCRUBJAY_JOB=daily"
 assert_no_file  "no claude was started"    "$SANDBOX/claude.calls"
 assert_no_file  "no pre ran"               "$SANDBOX/work/pre.txt"
@@ -145,6 +149,33 @@ STUB_JOB=error bash "$J" run daily >/dev/null 2>&1
 rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"   # notify sees every run
 assert_eq "an error result is failed, whatever the exit code" "failed" "$(jq -r .status "$rec")"
 assert_eq "a failure is notified too" "failed" "$(jq -r .status "$SANDBOX/notified.json")"
+
+section "on_failure: a fresh session after a failed run, its outcome in the record"
+: > "$SANDBOX/claude.calls"; : > "$SANDBOX/claude.env"
+STUB_JOB=fail bash "$J" run daily >/dev/null 2>&1
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"
+assert_eq "two claude calls (the failed prompt + on_failure)" "2" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
+fsid="$(sed -n 2p "$SANDBOX/claude.calls" | sed 's/.*--session-id \([^ ]*\).*/\1/')"
+assert_contains "it is a new session, not a resume" "$(sed -n 2p "$SANDBOX/claude.calls")" "--session-id $fsid"
+check "  …with another id" test "$fsid" != "$(jq -r .session "$rec")"
+assert_contains "its prompt"                 "$(sed -n 2p "$SANDBOX/claude.calls")" "/incident-report job-failure $SANDBOX/work"
+assert_contains "it is told the record"      "$(sed -n 2p "$SANDBOX/claude.env")" "failed=$rec"
+assert_contains "  …and the failed stream"   "$(sed -n 2p "$SANDBOX/claude.env")" "fstream=${rec%.run}.stream"
+assert_eq "the run stays failed"             "failed" "$(jq -r .status "$rec")"
+assert_eq "the record carries its session"   "$fsid" "$(jq -r .on_failure.session "$rec")"
+assert_eq "  …its status"                    "ok" "$(jq -r .on_failure.status "$rec")"
+assert_eq "  …and its last reply"            "Made 2 drafts." "$(jq -r .on_failure.result "$rec")"
+assert_eq "notify sees it"                   "$fsid" "$(jq -r .on_failure.session "$SANDBOX/notified.json")"
+assert_file "relayed with the record"        "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/daily/$(jq -r .run "$rec").on_failure.stream"
+STUB_JOB=fail STUB_ONFAIL=fail bash "$J" run daily >/dev/null 2>&1
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"
+assert_eq "an on_failure that fails is recorded as such" "failed" "$(jq -r .on_failure.status "$rec")"
+assert_no_file "the lock is released after it" "$HOME/.scrubjay/run/jobs/daily/.lock"
+: > "$SANDBOX/claude.calls"
+bash "$J" run daily >/dev/null 2>&1
+rec="$HOME/.scrubjay/run/jobs/daily/$(jq -r .run "$SANDBOX/notified.json").run"
+assert_eq "an ok run starts no on_failure" "2" "$(wc -l < "$SANDBOX/claude.calls" | tr -d ' ')"
+assert_eq "  …and has no on_failure field" "null" "$(jq -r .on_failure "$rec")"
 
 section "install writes user units for this host's enabled jobs"
 cp "$jobs/daily.toml" "$jobs/elsewhere.toml"; sed -i.bak 's/^name.*/name = "elsewhere"/; s/^host.*/host = "laptop"/' "$jobs/elsewhere.toml"; rm -f "$jobs/elsewhere.toml.bak"
