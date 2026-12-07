@@ -26,12 +26,25 @@
     ]
   },
   "permissions": {
-    "allow": [],
+    "allow": [
+      "Bash(sj ctl:*)",
+      "Bash(sj stop:*)",
+      "Bash(sj ls)",
+      "Bash(hc ls:*)",
+      "Bash(hc get:*)",
+      "Bash(hc read:*)"
+    ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.*)",
       "Read(./**/*.key)",
-      "Read(./**/.credentials*)"
+      "Read(./**/.credentials*)",
+      "Bash(hc keys:*)",
+      "Bash(hc send:*)",
+      "Bash(hc interrupt:*)",
+      "Bash(hc kill:*)",
+      "Bash(hc machine:*)",
+      "Bash(tmux send-keys:*)"
     ]
   }
 }
