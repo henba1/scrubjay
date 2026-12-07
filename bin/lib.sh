@@ -760,9 +760,9 @@ sj_agent_vars() {
 # sj_hc <args…> — herdr-core's hc (SJ_HC_BIN in tests) without the agent's variables: a call that
 # finds no core starts one, and every terminal takes that core's environment.
 sj_hc() {
-  local u=() v
-  for v in $(sj_agent_vars); do u+=(-u "$v"); done
-  env ${u[@]+"${u[@]}"} "${SJ_HC_BIN:-hc}" "$@"
+  local unset_args=() v
+  for v in $(sj_agent_vars); do unset_args+=(-u "$v"); done
+  env ${unset_args[@]+"${unset_args[@]}"} "${SJ_HC_BIN:-hc}" "$@"
 }
 
 # Where kept agents live: the keeper (bin/keepers/<SCRUBJAY_KEEPER>.sh, default tmux; contract in

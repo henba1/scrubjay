@@ -106,7 +106,8 @@ if [ -r "/proc/$$/environ" ]; then
 else
   skip "core environment" "no /proc here"
 fi
-mkdir -p "$HOME/.config/herdr-core"; printf 'detach_key = "ctrl+q"\n' > "$HOME/.config/herdr-core/config.toml"
+hcfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core"
+mkdir -p "$hcfg"; printf 'detach_key = "ctrl+q"\n' > "$hcfg/config.toml"
 assert_contains "a detach key set is shown" "$(hcdoc)" "hc: detach with ctrl+q"
 assert_contains "no hc at all fails" "$(SJ_HC_BIN=sj-no-such-hc SCRUBJAY_KEEPER=hc SCRUBJAY_KEEP=ssh bash "$APP/bin/sj-doctor.sh" harnesses 2>&1)" \
   "SCRUBJAY_KEEPER=hc but hc is not installed"
