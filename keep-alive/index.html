@@ -1554,12 +1554,22 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
   plain <code>hc attach</code> is not seen. Detach with hc's detach key (<code>ctrl+\</code> by default; set
   <code>detach_key = "ctrl+q"</code> in <code>~/.config/herdr-core/config.toml</code> where <code>\</code> needs AltGr). A terminal
   whose agent has ended is reported, not shown.</li>
-<li><strong>One copy per conversation.</strong> <code>claude resume &lt;sid&gt;</code>, <code>claude --resume &lt;sid&gt;</code> and <code>sj resume</code> attach to
-  a copy that still runs in a kept terminal instead of starting a second one.</li>
+<li>
+<p><strong>One copy per conversation.</strong> <code>claude resume &lt;sid&gt;</code>, <code>claude --resume &lt;sid&gt;</code> and <code>sj resume</code> attach to
+  a copy that still runs in a kept terminal instead of starting a second one.</p>
+</li>
+<li>
+<p><strong>tmux shows, hc keeps.</strong> The status bar finds an agent in the pane whose <code>sj attach</code> shows its
+  terminal; the <code>sj</code> picker opens a terminal in a tmux window of its name (reusing one that is open),
+  or attaches in place outside tmux.</p>
+</li>
+<li><strong>A clean core.</strong> Every terminal inherits the core's environment, and an hc call that finds no core
+  starts one, so scrubjay calls hc without the calling agent's session variables. <code>/sjdoctor
+  harnesses</code> fails a core started from inside an agent anyway (by hand); restart it from a plain
+  shell with <code>hc server restart --fresh</code> (running agents stay). It also notes an hc other than the
+  release scrubjay is tested with.</li>
 </ul>
-<p>Not yet: the tmux status bar and the <code>sj</code> picker don't follow an agent into hc, and Remote Control
-for kept Claude sessions stays tmux-only. Start the hc core from a plain shell (<code>hc server restart
---fresh</code>), not from inside an agent: every terminal inherits the core's environment.</p>
+<p>Not yet: Remote Control for kept Claude sessions stays tmux-only.</p>
 <h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>It protects against the terminal going away, not the machine.</strong> A reboot, power cut or a
