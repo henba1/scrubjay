@@ -203,7 +203,8 @@ bash "$J" run plain >/dev/null 2>&1
 assert_eq "an ok run with no URL pushes nothing" "0" "$(pushes)"
 STUB_JOB=fail bash "$J" run plain >/dev/null 2>&1
 assert_eq "a failed run pushes once" "1" "$(pushes)"
-b="$(lastpush)"; rid="$(ls "$HOME/.scrubjay/run/jobs/plain/"*.run | tail -n 1 | xargs jq -r .run)"
+# The failed run's id by its status: two runs in one second sort by their random suffix, not by time
+b="$(lastpush)"; rid="$(jq -r 'select(.status == "failed") | .run' "$HOME/.scrubjay/run/jobs/plain/"*.run)"
 assert_eq "  …titled by job, outcome and host" "job plain failed on testhost" "$(jq -r .title <<<"$b")"
 assert_contains "  …with the reason"           "$(jq -r .message <<<"$b")" "claude exited 3 (prompt)"
 assert_contains "  …and where the record is"   "$(jq -r .message <<<"$b")" "sj job log plain $rid"
