@@ -1066,7 +1066,7 @@ async function openJobs() {
   const bad = (st) => st === "failed" || st === "timeout";
   const took = (x) => { const s = (Date.parse(x.end) - Date.parse(x.start)) / 1000; return isFinite(s) ? `${Math.floor(s / 60)}m${Math.round(s % 60)}s` : ""; };
   const run = (x) => `<li><b class="${bad(x.status) ? "warn" : ""}">${esc(x.status || "?")}</b> ${esc((x.start || "").replace("T", " ").replace("Z", ""))}` +
-    ` <span class="note">· ${esc(took(x))} · ${esc(x.trigger || "")}${x.cost_usd ? ` · $${esc(x.cost_usd)}` : ""}</span>` +
+    ` <span class="note">· ${esc(took(x))} · ${esc(x.trigger || "")}${x.cost_usd ? (x.billing === "subscription" ? ` · ~$${esc(x.cost_usd)} at API prices (subscription)` : ` · $${esc(x.cost_usd)}${x.billing === "api" ? " (API key)" : ""}`) : ""}</span>` +
     (x.sessions || []).map((s) => ` <a class="sid" data-sid="${esc(s)}">${esc(s.slice(0, 8))}</a>`).join("") +
     (x.reason ? `<div class="${bad(x.status) ? "warn" : "note"}">${esc(x.reason)}</div>` : "") +
     (x.result ? `<div class="note">${esc(x.result.length > 240 ? x.result.slice(0, 240) + "…" : x.result)}</div>` : "") +

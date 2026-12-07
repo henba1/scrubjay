@@ -159,7 +159,8 @@ step that ran).
 | `start`, `end`, `trigger` | |
 | `sessions`, `exit_codes` | one per claude call |
 | `result` | the last reply: the last step's that had one, else the job's own |
-| `usage`, `cost_usd` | summed over the calls |
+| `usage`, `cost_usd` | summed over the calls. `cost_usd` is Claude Code's figure at API prices: billed only when `billing` is `api` |
+| `billing`, `api_key_source` | `subscription` when claude ran on the claude.ai login (key source `none`: the run counts against the plan's usage limits, nothing is billed), `api` when it used an API key (`ANTHROPIC_API_KEY`, `apiKeyHelper`, a Console login), with the sources claude named |
 | `denied` | tool calls the settings refused (with `step` when a step made them) |
 | `stderr` | the last 2 KB |
 | `steps` | with `[[steps]]`: each step's `id`, `status` (`ok`, `failed`, `timeout`, `not_run`), `reason`, `session`, `start`, `end`, `result`, `cost_usd` |

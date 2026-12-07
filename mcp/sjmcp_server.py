@@ -1245,7 +1245,7 @@ def core_jobs(r=None, job: str | None = None, runs: int = 5) -> dict:
                                if isinstance(x.get("on_failure"), dict) else None),
                 "steps": [{"id": st.get("id"), "status": st.get("status"), **({"reason": st["reason"]} if st.get("reason") else {})}
                           for st in x.get("steps") or [] if isinstance(st, dict)],
-                "denied": len(x.get("denied") or []), "cost_usd": x.get("cost_usd"),
+                "denied": len(x.get("denied") or []), "cost_usd": x.get("cost_usd"), "billing": x.get("billing"),
             }.items() if v not in (None, "", [])} for x in rs],
         })
     if job and not out:
@@ -1412,7 +1412,8 @@ def build_server():
         """Scheduled agent runs (jobs): each job's host and schedule, and its last `runs` runs —
         status (ok, failed, timeout, skipped), reason, start/end, sessions, the start of the last
         reply, each [[steps]] entry's outcome, what an on_failure session found, how many tool
-        calls the profile denied.
+        calls the profile denied. cost_usd is at API prices; it is billed only when billing is
+        'api' (an API key), not 'subscription' (the claude.ai login).
 
         A run's sessions are ordinary archived sessions: sj_get pulls one in. Read-only: starting a
         run is `sj job run <name>` on its host. Filter with job=."""

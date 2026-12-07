@@ -34,7 +34,7 @@ mkdir -p "$SCRUBJAY_LOCAL_CHATS/testhost/jobs/nightly" "$SCRUBJAY_RUN_DIR/jobs/n
 run() {  # run <dir> <run-id> <status> <start>
   jq -nc --arg r "$2" --arg s "$3" --arg t "$4" \
     '{job: "nightly", run: $r, status: $s, start: $t, host: "testhost", reason: (if $s == "ok" then "" else "claude exited 1 (prompt)" end),
-      result: "Opened https://example.org/pr/1", sessions: ["s1"], denied: [{tool: "Bash"}],
+      result: "Opened https://example.org/pr/1", sessions: ["s1"], cost_usd: 0.5, billing: "subscription", denied: [{tool: "Bash"}],
       on_failure: (if $s == "ok" then null else {status: "ok", result: "Root cause: a token expired."} end),
       steps: [{id: "review", status: "ok"}, {id: "fix", status: "not_run", reason: "nothing it depends on failed"}]}' > "$1/$2.run"
 }
@@ -74,6 +74,7 @@ assert_eq "  …what on_failure found" "Root cause: a token expired." "$(jq -r '
 assert_eq "  …and denied calls, counted" "1" "$(jq -r '.jobs.jobs[0].runs[1].denied' <<<"$out")"
 assert_eq "an ok run has no on_failure field" "null" "$(jq -r '.jobs.jobs[0].runs[0].on_failure' <<<"$out")"
 assert_eq "each step's outcome" "review=ok fix=not_run" "$(jq -r '[.jobs.jobs[0].runs[0].steps[] | "\(.id)=\(.status)"] | join(" ")' <<<"$out")"
+assert_eq "billing beside the cost" "0.5 subscription" "$(jq -r '.jobs.jobs[0].runs[0] | "\(.cost_usd) \(.billing)"' <<<"$out")"
 assert_eq "runs= caps them" "1" "$(jq -r '.one.jobs[0].runs | length' <<<"$out")"
 assert_contains "an unknown job is an error" "$(jq -r .none.error <<<"$out")" "no job 'nope'"
 
