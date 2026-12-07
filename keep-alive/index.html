@@ -1604,9 +1604,10 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
 </code></pre></div>
 <p><code>/sjctl</code> does the same from a session, and tells the agent the rules.</p>
 <ul>
-<li><strong>A send is guarded.</strong> It goes through hc's own guard (<code>hc send --if idle</code>, never <code>--force</code>): an
-  agent that is working or stopped at a permission prompt refuses it (exit 9), and a send waits while
-  a human is typing a draft into it. Sending and interrupting therefore need the hc keeper. Under
+<li><strong>A send is guarded.</strong> It goes in only while the agent is at its prompt (hc's status <code>idle</code>, or
+  <code>done</code> after a turn), and through hc's own guard, never <code>--force</code>: an agent that is working or
+  stopped at a permission prompt refuses it (exit 9), and a send waits while a human is typing a
+  draft into it. Sending and interrupting therefore need the hc keeper. Under
   tmux they are refused, because <code>tmux send-keys</code> would type into a permission dialog as readily as
   into a prompt.</li>
 <li><strong>A permission prompt is a human's.</strong> No <code>sj ctl</code> command answers one or changes an agent's mode.
