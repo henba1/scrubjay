@@ -1132,10 +1132,11 @@ machine. Each spec names the <strong>one host</strong> that runs it, and every o
 <a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="n">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"profiles/daily-report.json"</span><span class="w">    </span><span class="c1"># settings for the run, relative to jobs/</span>
 <a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">pre</span><span class="w">     </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"git -C {cwd} pull --ff-only"</span><span class="p">]</span><span class="w"> </span><span class="c1"># run first, in cwd; one failing fails the run</span>
 <a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="n">notify</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"{cwd}/scripts/job-notify.sh"</span><span class="w">   </span><span class="c1"># gets the run record on stdin, after every run</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">                            </span><span class="c1"># false: install skips it</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>
-<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="k">[[turns]]</span><span class="w">                                 </span><span class="c1"># optional follow-ups, same session (--resume)</span>
-<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="n">prompt</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"Check what you made against the brief, and fix what does not match."</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">on_failure</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/incident-report daily-report"</span><span class="w"> </span><span class="c1"># a fresh session after a failed or timed-out run</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">                            </span><span class="c1"># false: install skips it</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="k">[[turns]]</span><span class="w">                                 </span><span class="c1"># optional follow-ups, same session (--resume)</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="n">prompt</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"Check what you made against the brief, and fix what does not match."</span>
 </code></pre></div>
 <p><code>~</code> and <code>{cwd}</code> expand. A spec that does not read is refused with every problem named
 (<code>sj job show &lt;name&gt;</code>). Unknown keys count as problems.</p>
@@ -1147,7 +1148,12 @@ machine. Each spec names the <strong>one host</strong> that runs it, and every o
 <li>It runs <code>pre</code>, then
    <code>claude -p --session-id &lt;uuid&gt; --model … --effort … --settings &lt;profile&gt; --permission-mode dontAsk --output-format stream-json --verbose "&lt;prompt&gt;"</code>
    under the timeout, then each <code>[[turns]]</code> prompt with <code>--resume &lt;uuid&gt;</code>.</li>
-<li>It writes the record, relays it, and pipes it to <code>notify</code>.</li>
+<li>It writes the record. If the run failed or timed out and the spec has <code>on_failure</code>, it starts
+   that prompt in a <strong>new</strong> session (the run's own may be dead), still under the lock, with a timeout
+   of 30 minutes (<code>SJ_JOB_ONFAIL_TIMEOUT</code>, in seconds). That session also sees
+   <code>SCRUBJAY_FAILED_RECORD</code> and <code>SCRUBJAY_FAILED_STREAM</code>, and the run's <code>pre.log</code> and <code>stderr.log</code> are
+   in <code>$SCRUBJAY_JOB_DIR</code>. Its outcome joins the record as <code>on_failure</code>. A skipped run starts none.</li>
+<li>It relays the record and pipes it to <code>notify</code>.</li>
 </ol>
 <p>The agent sees <code>SCRUBJAY_JOB</code>, <code>SCRUBJAY_RUN</code>, <code>SCRUBJAY_TRIGGER</code> (<code>manual</code> or <code>schedule</code>) and
 <code>SCRUBJAY_JOB_DIR</code>, a scratch folder for this run. Phone pushes and the bell are off for it, because
@@ -1170,7 +1176,8 @@ user settings stay loaded because scrubjay's own hooks live there. So:</p>
 find a gap in the allow-list after the first runs.</p>
 <h2 id="run-records">Run records<a class="headerlink" href="#run-records" title="Permanent link">&para;</a></h2>
 <p><code>~/.scrubjay/run/jobs/&lt;job&gt;/&lt;run-id&gt;.run</code> on the runner. They are relayed with the transcripts to
-<code>&lt;archive&gt;/&lt;host&gt;/jobs/&lt;job&gt;/</code>, with the raw stream-json next to them as <code>&lt;run-id&gt;.stream</code>.</p>
+<code>&lt;archive&gt;/&lt;host&gt;/jobs/&lt;job&gt;/</code>, with the raw stream-json next to them as <code>&lt;run-id&gt;.stream</code> (and
+<code>&lt;run-id&gt;.on_failure.stream</code> when an <code>on_failure</code> session ran).</p>
 <table>
 <thead>
 <tr>
@@ -1210,6 +1217,10 @@ find a gap in the allow-list after the first runs.</p>
 <tr>
 <td><code>stderr</code></td>
 <td>the last 2 KB</td>
+</tr>
+<tr>
+<td><code>on_failure</code></td>
+<td>only after an <code>on_failure</code> session: its <code>session</code>, <code>status</code>, <code>exit_code</code> and last reply (<code>result</code>)</td>
 </tr>
 </tbody>
 </table>
