@@ -1126,6 +1126,11 @@ injects it directly with no tool call at all.</p>
 <td><strong>Scheduled agent runs.</strong> With no argument it shows how each job's last run went (<code>status</code>), and <code>log &lt;name&gt;</code> shows a run's record: its reason, its last reply and the tool calls its profile denied. <code>run &lt;name&gt;</code> starts one now, and <code>--dry-run</code> prints the exact command instead. See <a href="../jobs/">Jobs</a>.</td>
 </tr>
 <tr>
+<td><code>/sjctl [ls\|read\|wait\|send\|interrupt\|run\|stop] …</code></td>
+<td><code>bin/sj.sh ctl</code></td>
+<td><strong>Steer another agent on this machine</strong>, by session id: read its screen, wait for its turn to end, send it a prompt (only while it is idle, under the hc keeper), interrupt, start or stop one. It never answers a permission prompt. See <a href="../keep-alive/#agents-steering-agents-sj-ctl">Agents steering agents</a>.</td>
+</tr>
+<tr>
 <td><code>/sjdoctor [section…]</code></td>
 <td>—</td>
 <td><strong>Check that this machine's sync actually works</strong> (runs <code>bin/sj-doctor.sh</code>). With no argument it verifies everything: config, the data repo, the memory clone, relay reachability, adapters and the last recorded outcomes. Name sections — <code>config</code>, <code>data</code>, <code>memory</code>, <code>relay</code>, <code>harnesses</code>, <code>outcomes</code> — to check just those, which skips the slow network probes for the rest. Read-only and safe to run any time; reach for it when something <em>should</em> have synced and didn't.</td>
