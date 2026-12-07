@@ -318,11 +318,11 @@ section "billing: a subscription run says so, an API-key run too"
 rm -f "$HOME/.scrubjay/run/jobs/daily/"*.run
 bash "$J" run daily >/dev/null 2>&1
 rec="$(ls "$HOME/.scrubjay/run/jobs/daily/"*.run)"
-assert_eq "the claude.ai login: subscription, cost_usd only an estimate" 'subscription ["none"]' "$(jq -c -r '"\(.billing) \(.api_key_source | tojson)"' "$rec")"
+assert_eq "the claude.ai login: subscription, cost_usd only an estimate" 'subscription ["none"]' "$(jq -c -r '"\(.billing) \(.auth_source | tojson)"' "$rec")"
 rm -f "$HOME/.scrubjay/run/jobs/daily/"*.run
 STUB_KEYSRC=ANTHROPIC_API_KEY bash "$J" run daily >/dev/null 2>&1
 rec="$(ls "$HOME/.scrubjay/run/jobs/daily/"*.run)"
-assert_eq "an API key: api, and which key" 'api ["ANTHROPIC_API_KEY"]' "$(jq -c -r '"\(.billing) \(.api_key_source | tojson)"' "$rec")"
+assert_eq "an API key: api, and which key" 'api ["ANTHROPIC_API_KEY"]' "$(jq -c -r '"\(.billing) \(.auth_source | tojson)"' "$rec")"
 
 section "[[steps]]: more sessions after the job's own, by dependency and outcome"
 bad() { printf 'host="testhost"\ncwd="/x"\nwhen="daily"\nprompt="p"\n%s\n' "$2" > "$jobs/$1.toml"; }

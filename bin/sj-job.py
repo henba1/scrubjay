@@ -193,14 +193,14 @@ def _events(stream: Path):
 
 
 def _read_stream(stream: Path, sessions: list, results: list, denied: list, step: str = "",
-                 keys: list | None = None) -> None:
+                 auth: list | None = None) -> None:
     for ev in _events(stream):
         if ev.get("type") == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
             if ev["session_id"] not in sessions:
                 sessions.append(ev["session_id"])
             src = ev.get("apiKeySource")
-            if keys is not None and isinstance(src, str) and src not in keys:
-                keys.append(src)
+            if auth is not None and isinstance(src, str) and src not in auth:
+                auth.append(src)
         elif ev.get("type") == "result":
             results.append(ev)
             for d in ev.get("permission_denials") or []:
@@ -212,8 +212,8 @@ def record(meta: dict, stream: Path, steps: Path | None = None) -> dict:
     prompt, then each turn), its session from the `system/init` event before it. With [[steps]],
     each step's own stream too: the run is failed (or timed out) when any step that ran was, and its
     result is the last step's that said something."""
-    sessions, results, denied, keys = [], [], [], []
-    _read_stream(stream, sessions, results, denied, keys=keys)
+    sessions, results, denied, auth = [], [], [], []
+    _read_stream(stream, sessions, results, denied, auth=auth)
     main_results = list(results)
     step_recs = []
     for line in (steps.read_text(errors="replace").splitlines() if steps and steps.is_file() else []):
@@ -225,7 +225,7 @@ def record(meta: dict, stream: Path, steps: Path | None = None) -> dict:
             continue
         sr: list = []
         if st.get("ran"):
-            _read_stream(Path(st.get("stream", "")), sessions, sr, denied, st["id"], keys)
+            _read_stream(Path(st.get("stream", "")), sessions, sr, denied, st["id"], auth)
             results.extend(sr)
             last = sr[-1] if sr else {}
             if st.get("status") == "ok" and any(r.get("is_error") for r in sr):
@@ -249,8 +249,8 @@ def record(meta: dict, stream: Path, steps: Path | None = None) -> dict:
     rec["cost_usd"] = round(sum(r.get("total_cost_usd") or 0 for r in results), 4)
     # Who pays: claude's init event names the key it used; "none" is the claude.ai login (a
     # subscription), so cost_usd is then only what the tokens would cost at API prices.
-    rec["api_key_source"] = keys
-    rec["billing"] = "" if not keys else "subscription" if keys == ["none"] else "api"
+    rec["auth_source"] = auth
+    rec["billing"] = "" if not auth else "subscription" if auth == ["none"] else "api"
     rec["denied"] = denied
     # A run claude finished but called an error is a failure, whatever its exit code said.
     if rec.get("status") == "ok" and any(r.get("is_error") for r in main_results):
