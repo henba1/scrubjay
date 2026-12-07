@@ -144,13 +144,20 @@ sjk_start() {
 
 sjk_detach_keys() { printf 'the detach key in ~/.config/herdr-core/config.toml (ctrl+\\ by default)'; }
 
-# Steering (bin/sj.sh ctl). Only hc's own guards are used: a send goes in only while the agent is
-# idle (never --force, which could answer a permission dialog), and is held while a human types.
-# 0 done, 9 refused (not idle), else hc's own failure; hc's reason on stderr.
+# Steering (bin/sj.sh ctl). A send goes in only while the agent is at its prompt: hc's status idle,
+# or done (its turn ended, nobody has looked yet). hc's own guard stays on: without --force it never
+# types into a blocked terminal (a permission dialog), and it holds a send while a human types.
+# `--if idle` alone is not enough: it refuses done, the state after every finished turn.
+# 0 sent, 9 refused (not at its prompt), else hc's own failure; the reason on stderr.
 sjk_send() {  # sjk_send <place> <text> [wait-seconds] — with a wait: until the turn it started ends
-  local out rc
-  if [ -n "${3:-}" ]; then out="$(sj_hc send --if idle --wait --timeout "$3" --json "$1" "$2" 2>&1)"; rc=$?
-  else out="$(sj_hc send --if idle --json "$1" "$2" 2>&1)"; rc=$?; fi
+  local st out rc
+  st="$(sjk_hc_get "$1" | jq -r '.status.state // "unknown"' 2>/dev/null)"
+  case "$st" in
+    idle|done) ;;
+    *) echo "scrubjay: $1 is $st, not at its prompt: nothing was typed" >&2; return 9 ;;
+  esac
+  if [ -n "${3:-}" ]; then out="$(sj_hc send --wait --timeout "$3" --json "$1" "$2" 2>&1)"; rc=$?
+  else out="$(sj_hc send --json "$1" "$2" 2>&1)"; rc=$?; fi
   [ "$rc" = 0 ] || printf '%s\n' "$out" >&2
   return "$rc"
 }

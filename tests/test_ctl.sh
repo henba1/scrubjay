@@ -19,12 +19,12 @@ d="$SANDBOX/hc"; printf '%s\n' "$*" >> "$SANDBOX/hc.calls"
 cmd="$1"; shift
 case "$cmd" in
   ls) jq -sc '{terminals: [.[] | select(.state == "live") | {address, name, state}]}' "$d"/t*.json 2>/dev/null ;;
-  get) case "$1" in t1|sj-claude-w) cat "$d/t1.json" ;; *) exit 1 ;; esac ;;
+  get) case "$1" in t1|sj-claude-w) jq -c --arg st "${FAKE_HC_STATE:-idle}" '.status = {state: $st}' "$d/t1.json" ;; *) exit 1 ;; esac ;;
   label) : ;;
   read) echo "screen line 1"; echo "screen line 2"; echo "screen line 3" ;;
-  send)
+  send)   # hc's own guard: never into a blocked terminal without --force
     case "${FAKE_HC_STATE:-idle}" in
-      idle) echo '{"sent": true}' ;;
+      idle|done) echo '{"sent": true}' ;;
       *) echo "{\"kind\": \"${FAKE_HC_STATE}\", \"hint\": \"--force\"}"; exit 9 ;;
     esac ;;
   wait) echo '{"status": {"state": "idle"}}' ;;
@@ -72,17 +72,21 @@ assert_contains "wait: hc's wait on its terminal" "$(bash "$SJ" ctl wait 7777 --
 assert_contains "  …with the timeout" "$(calls)" "wait sj-claude-w --timeout 5 --json"
 check_fails "an id nobody knows" bash "$SJ" ctl read zzzzzzzz
 
-section "send: only into an idle agent, never with --force"
+section "send: only into an agent at its prompt, never with --force"
 : > "$SANDBOX/hc.calls"
 check "an idle agent takes it" bash "$SJ" ctl send 7777 -- "run the tests"
-assert_contains "  …through hc's idle guard" "$(calls)" "send --if idle --json sj-claude-w run the tests"
+assert_contains "  …typed by hc, its own blocked-guard on" "$(calls)" "send --json sj-claude-w run the tests"
+check "an agent whose turn just ended (hc: done) takes it too" env FAKE_HC_STATE=done bash "$SJ" ctl send 7777 -- "next"
+: > "$SANDBOX/hc.calls"
+FAKE_HC_STATE=working bash "$SJ" ctl send 7777 -- "x" >/dev/null 2>&1
+check "a working agent: nothing is typed" bash -c '! grep -q "^send" "$1"' _ "$SANDBOX/hc.calls"
 check "  …and never --force" bash -c '! grep -q -- --force "$1"' _ "$SANDBOX/hc.calls"
 out="$(FAKE_HC_STATE=blocked bash "$SJ" ctl send 7777 -- "yes" 2>&1)"; rc=$?
 assert_eq "an agent at a permission prompt: refused, exit 9" "9" "$rc"
 assert_contains "  …and says so" "$out" "not idle at its prompt: not sent"
 : > "$SANDBOX/hc.calls"
 bash "$SJ" ctl send 7777 --wait 60 -- "go" >/dev/null 2>&1
-assert_contains "--wait: until the turn it started ends" "$(calls)" "send --if idle --wait --timeout 60 --json sj-claude-w go"
+assert_contains "--wait: until the turn it started ends" "$(calls)" "send --wait --timeout 60 --json sj-claude-w go"
 check_fails "nothing to send" bash "$SJ" ctl send 7777 --
 out="$(CLAUDE_CODE_SESSION_ID=$S bash "$SJ" ctl send 7777 -- hi 2>&1)"; rc=$?
 assert_eq "never to itself" "2" "$rc"

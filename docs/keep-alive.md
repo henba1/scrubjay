@@ -324,9 +324,10 @@ sj stop <sid>                             # screen saved, session published, pro
 
 `/sjctl` does the same from a session, and tells the agent the rules.
 
-- **A send is guarded.** It goes through hc's own guard (`hc send --if idle`, never `--force`): an
-  agent that is working or stopped at a permission prompt refuses it (exit 9), and a send waits while
-  a human is typing a draft into it. Sending and interrupting therefore need the hc keeper. Under
+- **A send is guarded.** It goes in only while the agent is at its prompt (hc's status `idle`, or
+  `done` after a turn), and through hc's own guard, never `--force`: an agent that is working or
+  stopped at a permission prompt refuses it (exit 9), and a send waits while a human is typing a
+  draft into it. Sending and interrupting therefore need the hc keeper. Under
   tmux they are refused, because `tmux send-keys` would type into a permission dialog as readily as
   into a prompt.
 - **A permission prompt is a human's.** No `sj ctl` command answers one or changes an agent's mode.
