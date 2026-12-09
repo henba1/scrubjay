@@ -90,7 +90,9 @@ lock_take() {
   mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
   # A holder that died (killed, machine slept through a reboot) must not block the session for good.
   local pid; pid="$(cat "$LOCK/pid" 2>/dev/null)"
-  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+  # No pid: the holder died between mkdir and writing it. Give a live one a moment to write it.
+  if { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } ||
+     { [ -z "$pid" ] && [ $(( $(date +%s) - $(sj_mtime "$LOCK" || date +%s) )) -ge 60 ]; }; then
     rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
   fi
   return 1
