@@ -322,7 +322,7 @@ sj ctl read <sid> [--lines N]             # its screen, or the last N lines of i
 sj ctl wait <sid> [--timeout S]           # until it stops working (default 180 s)
 sj ctl send <sid> [--wait S] -- <text>    # a prompt, only while it is idle at its prompt
 sj ctl interrupt <sid>                    # its stop key
-sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>   # a task agent (below)
+sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] -- <prompt>   # a task agent (below)
 sj stop <sid>                             # screen saved, session published, process stopped
 ```
 

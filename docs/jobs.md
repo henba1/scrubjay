@@ -184,13 +184,14 @@ model = "claude-sonnet-5-5"
 prompt = "Review this pull request against the task."
 ```
 
-- **Task:** a kept task agent (`sj ctl run`), so it can be watched and steered. Its prompt ends with the
+- **Task:** a kept task agent (`sj ctl run`), so it can be watched and steered. It runs on the step's
+  `model`, else the job's. Its prompt ends with the
   working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
   `STATUS: question <q>` or `STATUS: blocked <why>`, after the URL of any pull request it made.
 - **Questions:** a short `claude -p` answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
   seen outside the repository besides its own pull request.
-- **Review:** a fresh, read-only `claude -p` that ends with `VERDICT: approve` or
+- **Review:** a fresh, read-only `claude -p` (the step's `model`, else the job's) that ends with `VERDICT: approve` or
   `VERDICT: changes <what>`. Changes go back to the task agent.
 - **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you
   like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?* A task agent
