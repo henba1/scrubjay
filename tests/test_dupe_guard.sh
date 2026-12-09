@@ -79,6 +79,11 @@ msg="$(guard | jq -r .systemMessage)"
 assert_contains "outside tmux: says so" "$msg" "a terminal outside tmux"
 case "$msg" in *"tmux attach"*) _no "and offers no attach command" "$msg" ;; *) _ok "and offers no attach command" ;; esac
 reset
+p="$(other idle 60 sj-claude-w-5)"
+msg="$(printf '{"session_id":"%s","source":"resume"}' "$S" | SCRUBJAY_KEEPER=hc bash "$GUARD" | jq -r .systemMessage)"
+assert_contains "kept by tmux while the keeper is now hc: still found" "$msg" "pid $p (tmux session sj-claude-w-5, detached"
+assert_contains "with tmux's attach command" "$msg" "tmux attach -t sj-claude-w-5"
+reset
 a="$(other idle 60 sj-claude-w-2)"; b="$(other idle 120 sj-claude-w-3)"
 msg="$(guard | jq -r .systemMessage)"
 assert_contains "two other copies: both named" "$msg" "pid $a"
