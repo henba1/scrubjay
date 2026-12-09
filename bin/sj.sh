@@ -583,6 +583,10 @@ usage: sj ctl ls                                  this machine's live agents: id
                                                   turn ends, then its last reply, and it is stopped.
                                                   --keep: no task, kept like any other agent.
                                                   --porcelain: prints <kept-in> <sid> <folder>, tab-separated
+       sj ctl claim <branch> [--cwd DIR] [--for SID]
+                                                  before a push: 0 when the branch is free or this task's
+                                                  own (and claims it for the task), 5 and who owns it
+                                                  when another agent, task or pull request does
        sj ctl stop <sid>                          = sj stop: screen saved, published, stopped
 Not offered, on purpose: answering a permission prompt, changing an agent's mode, sending to itself.
 EOF
@@ -714,6 +718,7 @@ cmd_ctl() {
       ctl_self "$sid" && { say "that is this agent"; return 2; }
       sjk_interrupt "$place" ;;
     run) ctl_run "$@" ;;
+    claim) ctl_claim "$@" ;;
     stop) cmd_stop "$@" ;;
     help|-h|--help) ctl_usage ;;
     *) ctl_usage >&2; return 2 ;;
@@ -796,6 +801,77 @@ ctl_run() {
   printf '%s\n' "${reply:-(no reply text in its transcript)}"
   [ "$keep" = 1 ] && return 0
   SJ_KEEP_TMUX="$TMUX_BIN" bash "$APP/bin/sj-reap.sh" stop "$sid" "task done (sj ctl run --wait)"
+}
+
+# repo_id <dir> — one repository however many clones: its origin's URL, else its git directory
+repo_id() {
+  git -C "$1" remote get-url origin 2>/dev/null ||
+    (cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+}
+
+# ctl_claim <branch> [--cwd DIR] [--for SID] — may this agent (or task SID) push to <branch>? Exit 0 and
+# the claim recorded in its task record, or 5 and who owns it. Owned: another live agent's checkout of
+# the same repository (any clone) is on it; another live task claimed it; or it is on origin or has an
+# open pull request and is not this task's (its worktree branch, or one it claimed while the branch was
+# new). A check that cannot be made counts as owned.
+ctl_claim() {
+  local br="" cwd="$PWD" me="${CLAUDE_CODE_SESSION_ID:-${SCRUBJAY_SESSION_ID:-${SCRUBJAY_TASK_SESSION:-}}}"
+  local repo cd mine=0 group="" f s owners="" src sid state c prs NL=$'\n'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cwd) cwd="${2:-}"; shift 2 ;;
+      --for) me="${2:-}"; shift 2 ;;
+      -*) say "sj ctl claim: unknown flag '$1'"; return 2 ;;
+      *) [ -z "$br" ] || { say "sj ctl claim: one branch"; return 2; }; br="$1"; shift ;;
+    esac
+  done
+  [ -n "$br" ] || { say "usage: sj ctl claim <branch> [--cwd DIR] [--for SID]"; return 2; }
+  git check-ref-format --branch "$br" >/dev/null 2>&1 || { say "'$br' is not a branch name"; return 2; }
+  repo="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || { say "$cwd is not in a git repository"; return 1; }
+  cd="$(repo_id "$repo")" || return 1
+  # this agent's task record, and whether the branch is already its own
+  if [ -n "$me" ]; then
+    for f in "$(sj_progress_dir)"/tasks/*; do
+      [ -f "$f" ] && grep -qx "sid=$me" "$f" && { group="$(basename "$f")"; break; }
+    done
+  fi
+  if [ -n "$group" ]; then
+    { [ "$(sj_task_get "$group" branch)" = "$br" ] || grep -qxF "claim=$cd|$br" "$(sj_task_file "$group")"; } && mine=1
+  fi
+  # another live agent on it, here: its checkout, or its task's claim
+  while IFS="$TAB" read -r src _ sid state _ _ _ c _; do
+    [ "$src" = here ] && live_state "$state" && [ "$sid" != "$me" ] || continue
+    if [ "$c" != - ] && [ -d "$c" ] && [ "$(git -C "$c" branch --show-current 2>/dev/null)" = "$br" ]; then
+      [ "$(repo_id "$c")" = "$cd" ] && { owners="$owners
+agent ${sid:0:8} ($state) has it checked out in $(sj_pretty_path "$c")"; continue; }
+    fi
+    for f in "$(sj_progress_dir)"/tasks/*; do
+      [ -f "$f" ] && grep -qx "sid=$sid" "$f" && grep -qxF "claim=$cd|$br" "$f" &&
+        { owners="$owners
+task agent ${sid:0:8} ($state) claimed it"; break; }
+    done
+  done < <(collect)
+  if [ "$mine" = 0 ]; then
+    s="$(sj_timeout 30 git -C "$repo" ls-remote --heads origin "refs/heads/$br" 2>/dev/null)" ||
+      owners="$owners
+could not ask origin whether it exists"
+    [ -n "$s" ] && owners="$owners
+it is on origin, and this agent did not create it"
+    if prs="$(cd "$repo" && sj_timeout 30 "${SJ_CTL_GH:-gh}" pr list --head "$br" --state open --json number,url,author \
+        -q '.[] | "open pull request #\(.number) by \(.author.login): \(.url)"' 2>/dev/null)"; then
+      [ -n "$prs" ] && owners="$owners
+$prs"
+    else
+      owners="$owners
+could not list its open pull requests (gh)"
+    fi
+  fi
+  if [ -n "$owners" ]; then
+    say "$br is not yours to push to:"; sed 's/^/  /' <<<"${owners#"$NL"}" >&2
+    return 5
+  fi
+  [ -n "$group" ] && [ "$mine" = 0 ] && sj_task_set "$group" claim "$cd|$br"
+  echo "$br: free to push${group:+, claimed for ${me:0:8}}"
 }
 
 cmd_stop() {

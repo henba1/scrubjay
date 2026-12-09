@@ -10,8 +10,10 @@
 # The task agent is a kept task agent (sj ctl run): visible and steerable while it works. Its prompt
 # ends with PROTOCOL, so every reply ends with a STATUS line the coordinator reads; prose is never parsed
 # for intent. A question goes to a short `claude -p` decision: answered, or escalated when it touches
-# the escalation list. The review is a fresh read-only `claude -p` whose VERDICT line approves or sends
-# changes back to the task agent, at most max_rounds times. What needs a person ends the run as
+# the escalation list; a collision (a branch another agent, task or PR owns: `sj ctl claim`) always is,
+# and the PR's branch is claimed for the task agent before the review. The review is a fresh
+# read-only `claude -p` whose VERDICT line approves or sends changes back to the task agent, at most
+# max_rounds times. What needs a person ends the run as
 # `escalated`, with the question as its reason: bin/sj-job.sh records it and the push asks it.
 #
 # Out: <work>/flow.jsonl (one event per line) and <work>/flow.result
@@ -25,6 +27,7 @@ SPEC="${1:?usage: sj-flow.sh <spec.json> <work-dir>}" WORK="${2:?usage: sj-flow.
 mkdir -p "$WORK" || exit 1
 if [ -n "${SJ_FLOW_CTL:-}" ]; then CTL=("$SJ_FLOW_CTL"); else CTL=(bash "$APP/bin/sj.sh" ctl); fi
 CLAUDE="${SJ_FLOW_CLAUDE:-claude}"
+GH="${SJ_FLOW_GH:-gh}"
 EV="$WORK/flow.jsonl"
 TAB="$(printf '\t')"
 MAXQ="${SCRUBJAY_FLOW_MAX_QUESTIONS:-3}"
@@ -40,6 +43,8 @@ ESCALATE="$ESCALATE_ALWAYS${EXTRA:+; $EXTRA}"
 
 PROTOCOL="Working rules for this task, from the coordinator that started you:
 - Never do any of these yourself; ask instead: $ESCALATE.
+- Before every git push, run: sj ctl claim <branch>. If it refuses, do not push; end with
+  STATUS: question collision: <branch>: <what it said>
 - End every reply with exactly one last line:
   STATUS: done          when the task is complete
   STATUS: question <q>  when you need a decision before going on (then stop and wait)
@@ -94,6 +99,17 @@ End with exactly one last line: VERDICT: approve, or VERDICT: changes <what must
   printf '%s\n' "$out" | grep -E '^[*_` ]*VERDICT:' | tail -n 1 | sed -E 's/^[*_` ]*VERDICT:[*_` ]*//; s/[*_`]+$//'
 }
 
+# collision_check — the PR's head branch, claimed for the task agent: another live agent on it, another
+# task's claim, or a branch the task did not create ends the run with the person (bin/sj.sh ctl_claim)
+collision_check() {
+  local head out
+  head="$(cd "$TCWD" 2>/dev/null && sj_timeout 30 "$GH" pr view "$PR" --json headRefName -q .headRefName 2>> "$WORK/stderr.log")"
+  [ -n "$head" ] || { hand_over; result escalated "collision check: could not read the head branch of $PR"; }
+  out="$("${CTL[@]}" claim "$head" --for "$SID" --cwd "$TCWD" 2>&1)" && { ev coordinator claim "$out"; return 0; }
+  ev coordinator collision "$out"
+  hand_over; result escalated "collision on $PR ($head): $(printf '%s' "$out" | sed '1d; s/^ *//' | paste -sd ';' - | sed 's/;/; /g')"
+}
+
 # until_done — the task agent's turns until STATUS: done; questions decided or escalated on the way
 until_done() {
   local reply rc st asked=0 nudged=0 d p
@@ -109,9 +125,11 @@ until_done() {
     p="$(pr_of "$reply")"; [ -n "$p" ] && PR="$p"
     st="$(status_of "$reply")"
     case "$st" in
-      done*) return 0 ;;
+      done*) [ -z "$PR" ] || collision_check; return 0 ;;
       question*)
         asked=$((asked + 1)); st="${st#question}"; st="${st# }"
+        case "$st" in collision*) ev coordinator decision "ESCALATE: a collision is the owner's"
+                                  hand_over; result escalated "the task agent asks: $st" ;; esac
         [ "$asked" -le "$MAXQ" ] || { hand_over; result escalated "question $asked, more than $MAXQ: $st"; }
         d="$(decide "$st")"; ev coordinator decision "$d"
         case "$d" in

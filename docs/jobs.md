@@ -191,6 +191,10 @@ prompt = "Review this pull request against the task."
 - **Questions:** a short `claude -p` answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
   seen outside the repository besides its own pull request.
+- **Collisions:** the working rules make the task agent run `sj ctl claim <branch>` before every push,
+  and report a refusal as `STATUS: question collision: …`. A collision always goes to you, never to
+  the model. Before the review, the coordinator claims the pull request's branch for the task agent
+  itself: a branch another agent works on or the task did not create ends the run as `escalated`.
 - **Review:** a fresh, read-only `claude -p` (the step's `model`, else the job's) that ends with `VERDICT: approve` or
   `VERDICT: changes <what>`. Changes go back to the task agent.
 - **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you

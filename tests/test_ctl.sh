@@ -173,6 +173,53 @@ assert_no_file "  …it is no task any more" "$RUN/tasks/sj-claude-w"
 assert_contains "  …and the reap log says so" "$(cat "$RUN/reap.log" 2>/dev/null)" "a person took it over"
 gone; rm -rf "$RUN/tasks"
 
+section "claim: a branch before a push"
+O="$SANDBOX/origin.git"; C="$SANDBOX/clone"; T=88888888-1111-4222-8333-444444444444
+git init -q --bare -b main "$O"
+git clone -q "$O" "$C" 2>/dev/null
+git -C "$C" -c user.name=t -c user.email=t@x commit -q --allow-empty -m base && git -C "$C" push -q origin main 2>/dev/null
+printf '#!/usr/bin/env bash\ncat "$SANDBOX/gh.out" 2>/dev/null; exit "$(cat "$SANDBOX/gh.rc" 2>/dev/null || echo 0)"\n' > "$SANDBOX/stubbin/fakegh"
+chmod +x "$SANDBOX/stubbin/fakegh"; export SJ_CTL_GH=fakegh
+mkdir -p "$RUN/tasks"; printf 'sid=%s\nbranch=sj/task-1\n' "$T" > "$RUN/tasks/sj-claude-clone"
+claim() { (cd "$C" && CLAUDE_CODE_SESSION_ID="${WHO:-$T}" bash "$SJ" ctl claim "$@" 2>&1); }
+check_fails "outside a repository: refused" bash -c 'cd "$1" && bash "$2" ctl claim feat/x' _ "$SANDBOX/proj" "$SJ"
+out="$(claim feat/row)"; rc=$?
+assert_eq "a new branch: free" "0" "$rc"
+assert_contains "  …claimed in the task's record" "$(cat "$RUN/tasks/sj-claude-clone")" "claim="
+assert_contains "  …for that branch" "$(cat "$RUN/tasks/sj-claude-clone")" "|feat/row"
+git -C "$C" push -q origin HEAD:refs/heads/feat/row 2>/dev/null
+echo "open pull request #7 by me: https://github.com/acme/w/pull/7" > "$SANDBOX/gh.out"
+out="$(claim feat/row)"; rc=$?
+assert_eq "pushed, with its pull request: still the task's own" "0" "$rc"
+out="$(WHO=99999999-1111-4222-8333-444444444444 claim feat/row)"; rc=$?
+assert_eq "another agent: owned" "5" "$rc"
+assert_contains "  …it is on origin" "$out" "it is on origin"
+assert_contains "  …with its pull request" "$out" "#7 by me"
+out="$(claim main)"; rc=$?
+assert_eq "main: owned" "5" "$rc"
+out="$(claim sj/task-1)"; rc=$?
+assert_eq "the task's own worktree branch: free" "0" "$rc"
+rm -f "$SANDBOX/gh.out"; echo 1 > "$SANDBOX/gh.rc"
+out="$(claim feat/new)"; rc=$?
+assert_eq "gh cannot answer: owned, not guessed" "5" "$rc"
+assert_contains "  …and says so" "$out" "could not list its open pull requests"
+rm -f "$SANDBOX/gh.rc"
+check_fails "not a branch name: refused" bash -c 'cd "$1" && bash "$2" ctl claim "a..b"' _ "$C" "$SJ"
+# a live agent with a checkout of the same repository on the branch
+agent idle
+git -C "$C" worktree add -q -b feat/busy "$SANDBOX/busy" 2>/dev/null
+f="$(ls "$CLAUDE_CONFIG_DIR"/sessions/*.json | head -1)"
+jq -c --arg c "$SANDBOX/busy" '.cwd = $c' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+jq -c --arg c "$SANDBOX/busy" '.cwd = $c' "$SANDBOX/hc/t1.json" > "$SANDBOX/hc/t1.tmp" && mv "$SANDBOX/hc/t1.tmp" "$SANDBOX/hc/t1.json"
+out="$(claim feat/busy)"; rc=$?
+assert_eq "another live agent is on it: owned" "5" "$rc"
+assert_contains "  …named" "$out" "agent 77777777"
+printf 'sid=%s\nclaim=%s|feat/other\n' "$S" "$O" > "$RUN/tasks/sj-claude-busy"
+out="$(claim feat/other)"; rc=$?
+assert_eq "another live task claimed it: owned" "5" "$rc"
+assert_contains "  …named" "$out" "task agent 77777777"
+gone; rm -rf "$RUN/tasks"
+
 section "nothing answers a permission prompt"
 check "no keys, no --force, anywhere in sj ctl" bash -c '! sed -n "/^cmd_ctl()/,/^}/p" "$1" | grep -qE "keys|--force"' _ "$SJ"
 assert_contains "help names what is not offered" "$(bash "$SJ" ctl help)" "Not offered, on purpose: answering a permission prompt"
