@@ -143,6 +143,11 @@ assert_contains "the program after --" "$c" "-- agent --x"
 SCRUBJAY_HC_APP=off HC_STUB_NORUN=1 sjk_start sj-claude-proj-off 0 claude -- agent
 case "$(calls | grep '^run')" in *herdr.space*) _no "SCRUBJAY_HC_APP=off: no app space" "labelled" ;; *) _ok "SCRUBJAY_HC_APP=off: no app space" ;; esac
 rm -f "$SANDBOX/hc/t2.json"
+: > "$SANDBOX/hc.calls"
+SJK_PARENT=t9 HC_STUB_NORUN=1 sjk_start sj-claude-proj-task 0 claude -- agent
+case "$(calls | grep '^run')" in *herdr.space*) _no "a task under its parent: no space of its own" "labelled" ;; *) _ok "a task under its parent: no space of its own" ;; esac
+assert_contains "  …the parent's child instead" "$(calls | grep '^run')" "--parent t9 --outlive-parent"
+rm -f "$SANDBOX/hc/t2.json"
 assert_eq "not attached" "" "$(cat "$SANDBOX/hc.viewer" 2>/dev/null)"
 HC_STUB_NORUN=1 sjk_start sj-claude-proj-2 1 claude -- agent
 assert_contains "attach 1: on this terminal, marked while it lasts" "$(cat "$SANDBOX/hc.viewer")" "$(sj_host)."

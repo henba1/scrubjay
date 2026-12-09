@@ -141,11 +141,15 @@ sjk_hc_space() {
 
 # sjk_start <group> <attach 0|1> <harness> -- <argv…> — run argv in a new kept terminal of that name,
 # in this folder; with attach 1, put this terminal on it until the person detaches. Never a child of
-# the terminal it was started from (hc would end it with its parent), and no notes typed into one.
+# the terminal it was started from (hc would end it with its parent) unless SJK_PARENT names one, and
+# then one that outlives it. No notes typed into either.
 sjk_start() {
-  local g="$1" attach="$2" h="$3" app=(); shift 3; [ "${1:-}" = -- ] && shift
-  [ "${SCRUBJAY_HC_APP:-on}" = off ] || app=(--label "herdr.space=$(sjk_hc_space "$PWD")")
-  sj_hc run --bg --keep --no-parent --no-notify --name "$g" --cwd "$PWD" \
+  local g="$1" attach="$2" h="$3" parent=(--no-parent) app=(); shift 3; [ "${1:-}" = -- ] && shift
+  # A task agent (sj ctl run, from inside hc): the caller's child, so Herdr shows it under the
+  # caller's tab, and --outlive-parent so it is never ended with it. It needs no space of its own.
+  if [ -n "${SJK_PARENT:-}" ]; then parent=(--parent "$SJK_PARENT" --outlive-parent)
+  elif [ "${SCRUBJAY_HC_APP:-on}" != off ]; then app=(--label "herdr.space=$(sjk_hc_space "$PWD")"); fi
+  sj_hc run --bg --keep "${parent[@]}" --no-notify --name "$g" --cwd "$PWD" \
     --label "sj.harness=$h" --label "sj.host=$(sj_host)" "${app[@]+"${app[@]}"}" -- "$@" >/dev/null 2>&1 || return 1
   [ "$attach" = 1 ] || return 0
   sjk_view "$g"

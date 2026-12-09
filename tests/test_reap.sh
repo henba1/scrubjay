@@ -32,6 +32,7 @@ case "$1" in
                 printf 'screen of %s\n> an unsent draft\n' "$t"
                 grep -q "	$t	" "$SANDBOX/tmux.empty" 2>/dev/null &&
                   echo '[scrubjay] claude exited with status 143. Press Enter to close this session.' ;;
+  has-session) exit 1 ;;
   display-message) [ -f "$SANDBOX/tmux.attach-now" ] && echo 1 || echo 0 ;;
   kill-pane) printf '%s\n' "$3" >> "$SANDBOX/tmux.killed" ;;
 esac
@@ -164,6 +165,59 @@ bash "$REAP" run
 check "attached between the look and the act: left alone" kill -0 "$p"
 assert_contains "and logged" "$(cat "$SANDBOX/run/reap.log")" "skipped $S pid $p: became active or attached"
 reset
+
+section "task agents (sj ctl run)"
+T="$SANDBOX/run/tasks"
+task() {  # task <group> <parent-sid> [key=value…] — a task record as sj ctl run writes it
+  local g="$1" k; mkdir -p "$T"; shift
+  { printf 'started=%s\nparent=%s\nsent=0\n' "$((NOW - 600))" "$1"; shift; for k in "$@"; do printf '%s\n' "$k"; done; } > "$T/$g"
+}
+P=ffff6666-0000-4000-8000-000000000000
+pp="$(agent $P 60 idle "")"                       # its starter, alive, outside sj-keep
+p="$(agent ffff6666-0000-4000-8000-000000000001 $((10 * 60)) idle sj-claude-t)"; task sj-claude-t $P
+assert_contains "done 10 min ago, starter alive: kept for now" "$(verdict "$p")" "keep: task done 10m ago, stopped at 30m"
+reset; rm -rf "$T"
+pp="$(agent $P 60 idle "")"
+p="$(agent ffff6666-0000-4000-8000-000000000001 $((31 * 60)) idle sj-claude-t)"; task sj-claude-t $P
+assert_contains "idle past SCRUBJAY_TASK_AFTER: reaped" "$(verdict "$p")" "reap: task done, idle 31m"
+reset; rm -rf "$T"
+p="$(agent ffff6666-0000-4000-8000-000000000001 60 idle sj-claude-t)"; task sj-claude-t $P
+assert_contains "its starter gone: reaped at once" "$(verdict "$p")" "reap: task done, its starter ffff6666 is gone"
+reset; rm -rf "$T"
+p="$(agent ffff6666-0000-4000-8000-000000000001 $((40 * 60)) busy sj-claude-t)"; task sj-claude-t $P
+assert_contains "a working task: never" "$(verdict "$p")" "keep: working"
+reset; rm -rf "$T"
+
+# its worktree: a real repository, the task's branch from its base
+R="$SANDBOX/repo"; rm -rf "$R" "$R-task"*
+git init -q -b main "$R" && git -C "$R" -c user.name=t -c user.email=t@x commit -q --allow-empty -m base
+B="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" worktree add -q -b sj/task-1 "$R-task-1" "$B"
+p="$(agent ffff6666-0000-4000-8000-000000000001 60 idle sj-claude-t)"
+task sj-claude-t $P "worktree=$R-task-1" "repo=$R" "base=$B" "branch=sj/task-1"
+bash "$REAP" run; sleep 0.3
+check_fails "a clean task: stopped" kill -0 "$p"
+assert_no_file "  …its worktree removed" "$R-task-1/.git"
+check_fails "  …and its branch" git -C "$R" rev-parse -q --verify sj/task-1
+assert_no_file "  …and its record" "$T/sj-claude-t"
+assert_contains "  …the reap log says so" "$(cat "$SANDBOX/run/reap.log")" "worktree removed: $R-task-1"
+reset; rm -rf "$T"
+git -C "$R" worktree add -q -b sj/task-2 "$R-task-2" "$B"; echo wip > "$R-task-2/notes.txt"
+p="$(agent ffff6666-0000-4000-8000-000000000001 60 idle sj-claude-t)"
+task sj-claude-t $P "worktree=$R-task-2" "repo=$R" "base=$B" "branch=sj/task-2"
+bash "$REAP" run; sleep 0.3
+check_fails "unsaved work: the agent is stopped" kill -0 "$p"
+assert_file "  …but its worktree stays" "$R-task-2/notes.txt"
+assert_contains "  …and the log says where" "$(cat "$SANDBOX/run/reap.log")" "worktree kept, uncommitted changes: $R-task-2"
+reset; rm -rf "$T"
+git -C "$R" worktree add -q -b sj/task-3 "$R-task-3" "$B"
+git -C "$R-task-3" -c user.name=t -c user.email=t@x commit -q --allow-empty -m work
+task sj-claude-gone $P "worktree=$R-task-3" "repo=$R" "base=$B" "branch=sj/task-3"
+bash "$REAP" run
+assert_no_file "a task that ended another way: its record goes" "$T/sj-claude-gone"
+assert_file "  …a worktree with an unpushed commit stays" "$R-task-3/.git"
+assert_contains "  …and the log says so" "$(cat "$SANDBOX/run/reap.log")" "task sj-claude-gone ended without a reap — worktree kept, 1 unpushed commit(s) on sj/task-3"
+reset; rm -rf "$T"
 
 section "modes and the lock"
 p="$(agent ffff6666-0000-4000-8000-000000000001 $((25 * H)))"

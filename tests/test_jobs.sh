@@ -286,6 +286,38 @@ assert_contains "titled by job + day" "$row" '"daily · 2026-11-30"'
 sj_log_row "$log" s1 /w "$SANDBOX/t.jsonl" claude testhost "" "" refresh
 assert_contains "a refresh without the env keeps them" "$(grep "session=s1" "$log" | tail -n 1)" " | job=daily | run=20261130-053000-ab12"
 
+section "the catalogue row of a task agent (sj ctl run)"
+tlog="$SANDBOX/tlog"; : > "$tlog"
+SCRUBJAY_TASK_SESSION=s1 SCRUBJAY_TASK_PARENT=pppp1111 sj_log_row "$tlog" s1 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:30" ""
+SCRUBJAY_TASK_SESSION=s1 SCRUBJAY_TASK_PARENT=pppp1111 sj_log_row "$tlog" s2 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:30" ""
+assert_contains "the task's row names its starter" "$(grep 'session=s1' "$tlog")" " | task=pppp1111"
+assert_eq "another session in its env is no task" "0" "$(grep 'session=s2' "$tlog" | grep -c 'task=')"
+sj_log_row "$tlog" s1 /w "$SANDBOX/t.jsonl" claude testhost "" "" refresh
+assert_contains "a refresh keeps it" "$(grep 'session=s1' "$tlog" | tail -n 1)" " | task=pppp1111"
+: > "$tlog"; SCRUBJAY_TASK_SESSION=s1 sj_log_row "$tlog" s1 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:30" ""
+assert_contains "started by a person: task=person" "$(grep 'session=s1' "$tlog")" " | task=person"
+
+# the viewer: a task agent's node names its starter, and an edge runs from the starter to it
+: > "$tlog"
+sj_log_row "$tlog" aaaa0000-1111-4222-8333-444444444444 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:00" ""
+SCRUBJAY_TASK_SESSION=bbbb0000-1111-4222-8333-444444444444 SCRUBJAY_TASK_PARENT=aaaa0000-1111-4222-8333-444444444444 \
+  sj_log_row "$tlog" bbbb0000-1111-4222-8333-444444444444 /w "$SANDBOX/t.jsonl" claude testhost "2026-11-30 05:10" ""
+mkdir -p "$SCRUBJAY_DATA/logs"; cp "$tlog" "$SCRUBJAY_DATA/logs/taskhost.log"
+out="$(python3 - "$APP" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1] + "/view")
+import sj_view as v
+st = v.State("t", 0, 60, v.sj.roots())
+g = v.graph(st)
+n = {x["sid"]: x for x in g["nodes"]}
+print(json.dumps({"task": n["bbbb0000-1111-4222-8333-444444444444"]["task"],
+                  "edges": [e for e in g["edges"] if e["kind"] == "spawn"]}))
+PY
+)"
+assert_eq "the viewer: the node names its starter" "aaaa0000-1111-4222-8333-444444444444" "$(jq -r .task <<<"$out")"
+assert_eq "  …and the starter has an edge to it" "aaaa0000>bbbb0000:task" "$(jq -r '.edges[] | "\(.from[:8])>\(.to[:8]):\(.label)"' <<<"$out")"
+rm -f "$SCRUBJAY_DATA/logs/taskhost.log"
+
 section "the viewer: /api/jobs reads the records, a node carries its job"
 cp "$log" "$SCRUBJAY_DATA/logs/testhost.log"
 out="$(python3 - "$APP" <<'PY'

@@ -610,7 +610,7 @@ names="$(sed -n 's/.*<select id="theme".*/&/p' "$page" | command grep -o 'option
 assert_eq "eight presets" 8 "$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
 for t in $names; do
   rule="$(command grep -F ":root[data-theme=\"$t\"]" "$page")"
-  assert_eq "$t sets every colour" 26 "$(printf '%s' "$rule" | command grep -o -- '--[a-z-]*:' | wc -l | tr -d ' ')"
+  assert_eq "$t sets every colour" 27 "$(printf '%s' "$rule" | command grep -o -- '--[a-z-]*:' | wc -l | tr -d ' ')"
 done
 
 section "the page's script parses: nothing else here runs it"
