@@ -40,7 +40,18 @@ case "$p" in
   *VERDICT*) n=$(( $(cat "$S/vn" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/vn"; cat "$S/verdicts/$n" ;;
 esac
 EOF
-printf '#!/usr/bin/env bash\necho feat/row\n' > "$S/gh"
+# gh: pr view gives the head branch; pr checks the next of $S/checks/<n> (the last one repeats), or none
+cat > "$S/gh" <<'EOF'
+#!/usr/bin/env bash
+S="$(dirname "$0")"
+case "$2" in
+  view) echo feat/row ;;
+  checks) ls "$S/checks"/* >/dev/null 2>&1 || { echo "no checks reported on the 'feat/row' branch" >&2; exit 1; }
+          n=$(( $(cat "$S/cn" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/cn"
+          [ -f "$S/checks/$n" ] || n="$(command ls "$S/checks" | sort -n | tail -n 1)"
+          cat "$S/checks/$n" ;;
+esac
+EOF
 chmod +x "$S/ctl" "$S/claude" "$S/gh"
 export SJ_FLOW_CTL="$S/ctl" SJ_FLOW_CLAUDE="$S/claude" SJ_FLOW_GH="$S/gh" SANDBOX
 
@@ -51,7 +62,7 @@ spec() {  # spec <with-review 0|1> [max_rounds]
   [ "$1" = 1 ] && printf '[[steps]]\nrole = "review"\nprompt = "Review this pull request."\nmodel = "claude-sonnet-5-5"\n' >> "$f"
   python3 "$APP/bin/sj-job.py" spec "$f" > "$SANDBOX/spec.json"
 }
-fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide" "$S/claim_rc" "$S/claim_out"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
+fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide" "$S/claim_rc" "$S/claim_out" "$S/checks" "$S/cn"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
 reply() { printf '%s\n' "$2" > "$S/replies/$1"; }
 flow() { bash "$F" "$SANDBOX/spec.json" "$S/work" >/dev/null 2>&1; echo $?; }
 res() { jq -r ".$1" "$S/work/flow.result"; }
@@ -82,7 +93,7 @@ assert_contains "the PR's branch was claimed for the task agent" "$(grep '^claim
 assert_contains "  …the working rules ask the agent to claim before a push" "$(cat "$S/ctl.calls")" "sj ctl claim <branch>"
 assert_contains "the task agent is stopped once approved" "$(tail -n 1 "$S/ctl.calls")" "stop 11111111"
 assert_contains "the review is read-only" "$(cat "$S/claude.calls")" "Bash(gh pr diff:*)"
-assert_eq "events: started, reply, claim, verdict, end" "started reply claim reply verdict escalated" \
+assert_eq "events: started, reply, claim, verdict, ci, end" "started reply claim reply verdict ci escalated" \
   "$(jq -r .event "$S/work/flow.jsonl" | tr '\n' ' ' | sed 's/ $//')"
 
 section "a question the coordinator may answer: answered, then done"
@@ -168,6 +179,29 @@ assert_eq "a collision the agent reports: escalated" 10 "$(flow)"
 assert_contains "  …with what claim said" "$(res reason)" "collision: feat/row: it is on origin"
 check "  …without asking a model" test ! -f "$S/claude.calls"
 
+section "CI before the merge question"
+export SJ_FLOW_CI_POLL=0
+approved() { fresh; spec 1; mkdir -p "$S/checks"; reply 1 "$PR
+STATUS: done"; echo "VERDICT: approve" > "$S/verdicts/1"; }
+approved; echo '[{"name":"test","bucket":"pass"},{"name":"lint","bucket":"skipping"}]' > "$S/checks/1"
+assert_eq "green: escalated as before" 10 "$(flow)"
+assert_eq "  …the plain merge question" "approved by review: merge $PR?" "$(res reason)"
+approved; echo '[{"name":"test","bucket":"fail"},{"name":"lint","bucket":"pass"}]' > "$S/checks/1"
+flow >/dev/null
+assert_eq "red: the question names the failing check" "approved by review, but CI fails: test: merge $PR anyway?" "$(res reason)"
+approved; echo '[{"name":"test","bucket":"pending"}]' > "$S/checks/1"; echo '[{"name":"test","bucket":"pass"}]' > "$S/checks/2"
+flow >/dev/null
+assert_eq "pending, then green: waited for" "approved by review: merge $PR?" "$(res reason)"
+assert_eq "  …asked twice" "2" "$(cat "$S/cn")"
+approved; echo '[{"name":"test","bucket":"pending"},{"name":"cov","bucket":"cancel"}]' > "$S/checks/1"
+SCRUBJAY_FLOW_CI_WAIT=0 flow >/dev/null
+assert_eq "still running at the limit: named, not waited on forever" \
+  "approved by review, but CI fails: cov; still running after 0s: test: merge $PR anyway?" "$(res reason)"
+approved; printf '#!/usr/bin/env bash\n[ "$2" = view ] && { echo feat/row; exit 0; }\necho "HTTP 502" >&2; exit 1\n' > "$SANDBOX/gh-down"; chmod +x "$SANDBOX/gh-down"
+SJ_FLOW_GH="$SANDBOX/gh-down" flow >/dev/null
+assert_contains "checks unreadable: said so, not taken as green" "$(res reason)" "CI unknown"
+unset SJ_FLOW_CI_POLL
+
 section "a permission prompt, a block, a timeout"
 fresh; spec 0; echo 3 > "$S/rc/1"
 assert_eq "permission prompt: escalated" 10 "$(flow)"
@@ -191,7 +225,7 @@ assert_eq "an escalated run is no failure" 0 "$rc"
 rec="$(ls "$HOME/.scrubjay/run/jobs/spec/"*.run | tail -n 1)"
 assert_eq "status escalated" escalated "$(jq -r .status "$rec")"
 assert_eq "its reason is the question" "approved by review: merge $PR?" "$(jq -r .reason "$rec")"
-assert_eq "the steps are in the record" 6 "$(jq '.flow | length' "$rec")"
+assert_eq "the steps are in the record" 7 "$(jq '.flow | length' "$rec")"
 assert_eq "the PR too" "$PR" "$(jq -r .pr "$rec")"
 assert_eq "the notify hook got it" escalated "$(jq -r .status "$SANDBOX/notified.json" 2>/dev/null)"
 out="$(SJ_JOB_UNIT_DIR="$SANDBOX/units" SJ_JOB_SYSTEMCTL=true bash "$APP/bin/sj-doctor.sh" jobs 2>&1 | sed "s/\x1b\[[0-9;]*m//g")"
