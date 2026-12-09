@@ -346,7 +346,8 @@ sj stop <sid>                             # screen saved, session published, pro
   checkout of the same repository (any clone) is on the branch, another live task claimed it, or it is
   on origin or has an open pull request and the task did not create it. Otherwise exit 0, and a task
   records the claim, so its later pushes to the branch pass. Without a task record, a branch already on
-  origin is never the caller's.
+  origin is never the caller's. In a task session a hook enforces it on every `git push`
+  (`hooks/push-guard.sh`); a push inside a script or `bash -c` is not seen there.
 
 - **A send is guarded.** It goes in only while the agent is at its prompt (hc's status `idle`, or
   `done` after a turn), and through hc's own guard, never `--force`: an agent that is working or

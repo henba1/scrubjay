@@ -346,6 +346,11 @@ jq -n --argjson keep "$KEEPJSON" --argjson base "$(cat "$BASE")" --argjson host 
   | if ([.hooks.SessionStart[]?.hooks[]?.command] | map(test("dupe-guard")) | any) then .
     else .hooks.SessionStart = ((.hooks.SessionStart // []) + [{hooks: [{type: "command", command: "\"$HOME/.claude/hooks/dupe-guard.sh\""}]}])
     end
+  # A task agent pushing (hooks/push-guard.sh): only to a branch `sj ctl claim` gives it. Not async: a
+  # deny is its output. Silent and quick for any command without "push" or "merge", and outside tasks.
+  | if ([.hooks.PreToolUse[]?.hooks[]?.command] | map(test("push-guard")) | any) then .
+    else .hooks.PreToolUse = ((.hooks.PreToolUse // []) + [{matcher: "Bash", hooks: [{type: "command", command: "\"$HOME/.claude/hooks/push-guard.sh\""}]}])
+    end
   # The agent stopping at a permission prompt: the lease says waiting, and bin/sj-notify.sh can ring.
   # Async and silent, so it never answers the prompt itself.
   | if ([.hooks.PermissionRequest[]?.hooks[]?.command] | map(test("live-session")) | any) then .
