@@ -13,7 +13,8 @@
 # the escalation list; a collision (a branch another agent, task or PR owns: `sj ctl claim`) always is,
 # and the PR's branch is claimed for the task agent before the review. The review is a fresh
 # read-only `claude -p` whose VERDICT line approves or sends changes back to the task agent, at most
-# max_rounds times. What needs a person ends the run as
+# max_rounds times. An approved PR's CI checks are awaited (SCRUBJAY_FLOW_CI_WAIT, default 600 s) and
+# named in the merge question when they fail or still run. What needs a person ends the run as
 # `escalated`, with the question as its reason: bin/sj-job.sh records it and the push asks it.
 #
 # Out: <work>/flow.jsonl (one event per line) and <work>/flow.result
@@ -31,6 +32,7 @@ GH="${SJ_FLOW_GH:-gh}"
 EV="$WORK/flow.jsonl"
 TAB="$(printf '\t')"
 MAXQ="${SCRUBJAY_FLOW_MAX_QUESTIONS:-3}"
+CIWAIT="${SCRUBJAY_FLOW_CI_WAIT:-600}"
 
 jf() { jq -r "$1" "$SPEC"; }
 ev() {  # ev <step> <event> <text>
@@ -110,6 +112,24 @@ collision_check() {
   hand_over; result escalated "collision on $PR ($head): $(printf '%s' "$out" | sed '1d; s/^ *//' | paste -sd ';' - | sed 's/;/; /g')"
 }
 
+# ci — the PR's checks once none is pending, or after CIWAIT s: "" when all passed or there are none,
+# else what the person should know before merging ("CI fails: test; still running: coverage")
+ci() {
+  local end=$(( $(date +%s) + CIWAIT )) j fail pend
+  while :; do
+    j="$(cd "$TCWD" 2>/dev/null && sj_timeout 60 "$GH" pr checks "$PR" --json name,bucket 2>&1)"
+    if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$j"; then
+      case "$j" in *"no checks"*) return 0 ;; esac
+      echo "CI unknown (gh pr checks failed)"; return 0
+    fi
+    fail="$(jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | join(", ")' <<<"$j")"
+    pend="$(jq -r '[.[] | select(.bucket == "pending") | .name] | unique | join(", ")' <<<"$j")"
+    [ -n "$pend" ] && [ "$(date +%s)" -lt "$end" ] && { sleep "${SJ_FLOW_CI_POLL:-30}"; continue; }
+    printf '%s' "${fail:+CI fails: $fail}${fail:+${pend:+; }}${pend:+still running after ${CIWAIT}s: $pend}"
+    return 0
+  done
+}
+
 # until_done — the task agent's turns until STATUS: done; questions decided or escalated on the way
 until_done() {
   local reply rc st asked=0 nudged=0 d p
@@ -183,5 +203,7 @@ Make them, push to the same pull request, and end with the STATUS line." >> "$WO
     *) hand_over; result escalated "the review gave no VERDICT on $PR: sj job log" ;;
   esac
 done
+c="$(ci)"; ev coordinator ci "${c:-all checks passed}"
 stop_task
-result escalated "approved by review: merge $PR?"
+if [ -n "$c" ]; then result escalated "approved by review, but $c: merge $PR anyway?"
+else result escalated "approved by review: merge $PR?"; fi

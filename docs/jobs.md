@@ -198,8 +198,10 @@ prompt = "Review this pull request against the task."
 - **Review:** a fresh, read-only `claude -p` (the step's `model`, else the job's) that ends with `VERDICT: approve` or
   `VERDICT: changes <what>`. Changes go back to the task agent.
 - **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you
-  like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?* A task agent
-  left waiting for you is no longer stopped when idle.
+  like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?*, once
+  the pull request's CI checks are done (up to `SCRUBJAY_FLOW_CI_WAIT`, 10 min). Failing checks, or ones
+  still running, are named in the question: *approved by review, but CI fails: test: merge #N
+  anyway?* A task agent left waiting for you is no longer stopped when idle.
 
 The record's `flow` holds every step, reply, decision and verdict.
 
