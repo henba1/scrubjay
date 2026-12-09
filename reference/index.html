@@ -1396,6 +1396,10 @@ editing needed:</p>
 <td>publish only at session end, not after every turn (takes effect at the next <code>claude-sync.sh</code>)</td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_CHECKPOINT_TURNS=10</code>, <code>SCRUBJAY_CHECKPOINT_MIN=30</code></td>
+<td>a checkpoint: the turn that reaches either publishes like the session end. <code>0</code> turns one off; both <code>0</code>, never</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_LOG_NOGIT=1</code></td>
 <td>append the log line but don't commit/push it</td>
 </tr>

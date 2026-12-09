@@ -1170,7 +1170,7 @@
 <tr>
 <td>every <strong>turn</strong></td>
 <td><code>log-session.sh</code></td>
-<td>relay the transcript so far and push memory; the first turn also writes the log line and pushes the data repo. A crashed or killed session is archived up to its last finished turn.</td>
+<td>relay the transcript so far and push memory; the first turn also writes the log line and pushes the data repo, and every 10th turn or 30 minutes a checkpoint does what the session end does (row refreshed and titled, data repo pushed). A crashed or killed session is archived up to its last finished turn.</td>
 </tr>
 <tr>
 <td>session <strong>end</strong></td>
