@@ -281,6 +281,14 @@ kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 run_hook "$(stop "$sidl" Stop)"
 assert_eq "a dead holder's lock is taken over" "1" "$(grep -c "session=$sidl" "$LOG")"
 check "the mark is consumed"  bash -c '! test -e "$1"' _ "$lock.pending"
+sidn="d4d4d4d4-2222-4333-8444-555555555555"; cp "$FIXTURES/claude-session.jsonl" "$proj/$sidn.jsonl"
+lockn="${TMPDIR:-/tmp}/scrubjay-publish-$sidn"; mkdir -p "$lockn"   # a holder killed before it wrote its pid
+run_hook "$(stop "$sidn" Stop)"
+assert_eq "a fresh lock without a pid is respected" "0" "$(grep -c "session=$sidn" "$LOG")"
+rm -f "$lockn.pending"; touch -t "$(date -d '-5 min' +%Y%m%d%H%M 2>/dev/null || date -v-5M +%Y%m%d%H%M)" "$lockn"
+run_hook "$(stop "$sidn" Stop)"
+assert_eq "an old one is taken over" "1" "$(grep -c "session=$sidn" "$LOG")"
+check "  …and released" bash -c '! test -e "$1"' _ "$lockn"
 check "and the lock released" bash -c '! test -e "$1"' _ "$lock"
 
 finish
