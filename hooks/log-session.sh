@@ -18,6 +18,7 @@
 #             SCRUBJAY_NOSHIP=1     (skip transcript relay)
 #             SCRUBJAY_TURN_SETTLE=<s> (per turn: wait for the transcript's last write; default 2)
 #             SCRUBJAY_AI_TOPIC=0   (no model-written topic)
+#             SCRUBJAY_CHECKPOINT_TURNS=10, SCRUBJAY_CHECKPOINT_MIN=30 (a checkpoint: below; 0 = never)
 
 [ "${SCRUBJAY_NO_HOOKS:-0}" = "1" ] && exit 0   # set by sj_ai_topic for its own child session
 
@@ -60,6 +61,24 @@ event="$(printf '%s' "$input"| jq -r '.hook_event_name // empty')"
 [ -n "$sid" ] || exit 0
 turn=0; [ "$event" = Stop ] && turn=1
 
+# ---- a checkpoint: every SCRUBJAY_CHECKPOINT_TURNS turns or SCRUBJAY_CHECKPOINT_MIN minutes ----
+# A turn publishes only what is cheap (relay, memory). Every so often one takes the session end's
+# path as well (the row refreshed and titled, the data repo pushed), so a session that never ends
+# cleanly, or runs for days, stays current in the catalogue. Per session: "<turns> <since>".
+full=$((1 - turn))
+if [ "$turn" = 1 ]; then
+  ckd="$(sj_progress_dir)/checkpoint"; ckf="$ckd/${sid//[^A-Za-z0-9-]/}"; now="$(date +%s)"
+  n=0 since="$now"; [ -f "$ckf" ] && read -r n since < "$ckf"
+  n=$(( ${n:-0} + 1 )); ckt="${SCRUBJAY_CHECKPOINT_TURNS:-10}"; ckm="${SCRUBJAY_CHECKPOINT_MIN:-30}"
+  if { [ "$ckt" -gt 0 ] 2>/dev/null && [ "$n" -ge "$ckt" ]; } ||
+     { [ "$ckm" -gt 0 ] 2>/dev/null && [ $(( now - ${since:-$now} )) -ge $(( ckm * 60 )) ]; }; then
+    full=1; n=0; since="$now"
+  fi
+  mkdir -p "$ckd" 2>/dev/null && printf '%s %s\n' "$n" "$since" > "$ckf.$$" && mv -f "$ckf.$$" "$ckf"
+else
+  rm -f "$(sj_progress_dir)/checkpoint/${sid//[^A-Za-z0-9-]/}"   # the end is the last checkpoint
+fi
+
 # ---- one publish per session at a time ----
 # Turns end faster than a publish (a git push, a relay over WG), so runs for one session would
 # overlap and race in the same repos. A turn that finds the session busy leaves a mark and goes:
@@ -78,7 +97,7 @@ lock_take() {
 }
 if [ "$turn" = 1 ]; then
   if ! lock_take; then
-    : > "$LOCK.pending"
+    if [ "$full" = 1 ]; then echo checkpoint >> "$LOCK.pending"; else : >> "$LOCK.pending"; fi
     # The holder may have finished between the two: then nobody would see the mark. Try once more.
     lock_take || exit 0
   fi
@@ -104,6 +123,7 @@ DATA="$(sj_data 2>/dev/null || true)"
 # synchronously, and its wall time becomes the slowest of the three rather than their sum.
 
 publish() {
+  grep -qs checkpoint "$LOCK.pending" && full=1   # a turn that found us busy was a checkpoint
   rm -f "$LOCK.pending"
   # The harness may still be writing the turn's last record when Stop fires.
   [ "$turn" = 1 ] && sleep "${SCRUBJAY_TURN_SETTLE:-2}"
@@ -137,7 +157,7 @@ publish() {
     #     passes in; empty on the automatic path. A turn writes the row only if there is none,
     #     titled by the first real prompt (no model call per turn); the end (and /sjlog) refreshes
     #     it, and that is where a small model titles the whole session (sj_ai_topic).
-    if [ "$turn" = 1 ]; then
+    if [ "$full" = 0 ]; then
       sj_log_row "$LOG" "$sid" "$cwd" "$tpath" "$harness" "$host" "$ts" "${SCRUBJAY_TOPIC:-}"
     else
       sj_log_row "$LOG" "$sid" "$cwd" "$tpath" "$harness" "$host" "$ts" "${SCRUBJAY_TOPIC:-}" refresh
@@ -147,7 +167,7 @@ publish() {
     else sj_step catalogue skip "row for ${sid:0:8} up to date"; fi
     # A later turn has nothing for the data repo: the row is there, and an index refresh and a push
     # to GitHub every turn would be the cost of this hook, not of the session.
-    if [ "$turn" = 1 ] && [ "$wrote" != 0 ]; then wait; return 0; fi
+    if [ "$full" = 0 ] && [ "$wrote" != 0 ]; then wait; return 0; fi
 
     # 1b) refresh this host's chats index (cheap, idempotent — a chat just ended). It indexes
     #     ~/.claude/projects/, so it only means anything for the claude harness.
@@ -156,8 +176,9 @@ publish() {
     # 1c) commit + push EVERYTHING in the data repo so nothing needs a manual sync: the row, the
     #     chat index, plus any memory/ templates/ hosts/ settings/ edits.
     sj_step data run
-    if [ "$turn" = 1 ]; then sj_data_push "auto-sync (first turn): $host $ts"
-    else sj_data_push "auto-sync (session end): $host $ts"; fi
+    if [ "$turn" = 0 ]; then sj_data_push "auto-sync (session end): $host $ts"
+    elif [ "$full" = 1 ]; then sj_data_push "auto-sync (checkpoint): $host $ts"
+    else sj_data_push "auto-sync (first turn): $host $ts"; fi
     # sj_data_push is silent by contract; whether it landed is whether anything is left unpushed.
     if [ "${SCRUBJAY_LOG_NOGIT:-0}" = "1" ]; then sj_step data skip "git disabled"
     else
@@ -180,6 +201,7 @@ publish() {
   fi
 
   wait   # join 1d + 2: the detached copy must not exit before they finish either
+  [ "$turn" = 1 ] && full=0   # the turns this run publishes again are ordinary ones
 }
 
 # Turns that ended while this ran left a mark: publish once more, for all of them. Look again after

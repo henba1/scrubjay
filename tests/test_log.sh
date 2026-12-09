@@ -240,6 +240,35 @@ SCRUBJAY_TOPIC="Retry fired twice: one wrapper too many" run_hook "$(stop "$sidt
 assert_contains "/sjlog's essence still lands after a turn wrote the row" \
   "$(grep "session=$sidt" "$LOG" | tail -n 1)" '"Retry fired twice: one wrapper too many"'
 
+section "a checkpoint: every N turns or M minutes a turn publishes like the end"
+sidc="c3c3c3c3-2222-4333-8444-555555555555"; cp "$FIXTURES/claude-session.jsonl" "$proj/$sidc.jsonl"
+ck="$(bash -c '. "$0/bin/lib.sh"; sj_progress_dir' "$APP")/checkpoint/$sidc"
+grow() { tail -n 1 "$proj/$sidc.jsonl" >> "$proj/$sidc.jsonl"; }
+export SCRUBJAY_CHECKPOINT_TURNS=3 SCRUBJAY_CHECKPOINT_MIN=0
+run_hook "$(stop "$sidc" Stop)"; grow; run_hook "$(stop "$sidc" Stop)"; grow
+assert_eq "turns 1–2: the row the first turn wrote, nothing more" "1" "$(grep -c "session=$sidc" "$LOG")"
+run_hook "$(stop "$sidc" Stop)"
+assert_eq "turn 3: a checkpoint refreshes the row" "2" "$(grep -c "session=$sidc" "$LOG")"
+assert_contains "  …with the grown size" "$(grep "session=$sidc" "$LOG" | tail -n 1)" "| size=$(wc -c < "$proj/$sidc.jsonl" | tr -d ' ')"
+assert_eq "  …and counts again from zero" "0" "$(cut -d' ' -f1 "$ck")"
+grow; run_hook "$(stop "$sidc" Stop)"
+assert_eq "turn 4: ordinary again" "2" "$(grep -c "session=$sidc" "$LOG")"
+export SCRUBJAY_CHECKPOINT_TURNS=0 SCRUBJAY_CHECKPOINT_MIN=1
+printf '1 %s\n' "$(( $(date +%s) - 120 ))" > "$ck"; grow; run_hook "$(stop "$sidc" Stop)"
+assert_eq "M minutes since the last: a checkpoint" "3" "$(grep -c "session=$sidc" "$LOG")"
+export SCRUBJAY_CHECKPOINT_MIN=0
+grow; run_hook "$(stop "$sidc" Stop)"; grow; run_hook "$(stop "$sidc" Stop)"
+assert_eq "both 0: never" "3" "$(grep -c "session=$sidc" "$LOG")"
+run_hook "$(stop "$sidc" SessionEnd)"
+assert_no_file "the end removes its count" "$ck"
+lockc="${TMPDIR:-/tmp}/scrubjay-publish-$sidc"
+sleep 30 & holder=$!; mkdir -p "$lockc"; echo "$holder" > "$lockc/pid"
+export SCRUBJAY_CHECKPOINT_TURNS=1
+run_hook "$(stop "$sidc" Stop)"
+assert_contains "a checkpoint that finds the session busy hands itself on in the mark" "$(cat "$lockc.pending" 2>/dev/null)" "checkpoint"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -rf "$lockc" "$lockc.pending"
+unset SCRUBJAY_CHECKPOINT_TURNS SCRUBJAY_CHECKPOINT_MIN
+
 section "per turn: a turn that finds the session busy leaves a mark instead of racing it"
 sidl="b2b2b2b2-2222-4333-8444-555555555555"; cp "$FIXTURES/claude-session.jsonl" "$proj/$sidl.jsonl"
 lock="${TMPDIR:-/tmp}/scrubjay-publish-$sidl"
