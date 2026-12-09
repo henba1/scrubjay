@@ -70,7 +70,7 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   labels the terminal (`sj.sid`, `sj.state`). Tests: `tests/test_keeper.sh`, `tests/test_keeper_hc.sh`.
 - `sj ctl` / `sj stop` (in `bin/sj.sh`) — agents steering agents on this machine, by session id: `ls`,
   `read`, `wait`, `send` (only through the keeper's idle guard, `sjk_send`: hc yes, tmux refuses),
-  `interrupt`, `run` (a task agent: the caller's hc child, stopped by the reaper once done, with an optional git worktree it cleans up; records in `<run>/tasks/`, `sj_task_*` in `bin/lib.sh`), and `stop` = `sj-reap.sh stop` (the reaper's save-publish-stop, never a working or
+  `interrupt`, `claim` (may this agent push to a branch: no other live agent, task claim or foreign PR on it), `run` (a task agent: the caller's hc child, stopped by the reaper once done, with an optional git worktree it cleans up; records in `<run>/tasks/`, `sj_task_*` in `bin/lib.sh`), and `stop` = `sj-reap.sh stop` (the reaper's save-publish-stop, never a working or
   attached agent). Nothing answers a permission prompt; the agent-facing rules are in
   `commands/sjctl.md`. Tests: `tests/test_ctl.sh`.
 - `bin/sj-reap.sh` — the other half of keeping agents: stray ones (detached and idle 24 h, a duplicate

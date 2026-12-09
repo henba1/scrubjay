@@ -25,6 +25,8 @@ case "$1" in
          [ -f "$S/rc/$n" ] && exit "$(cat "$S/rc/$n")"
          [ -f "$S/replies/$n" ] || exit 4
          cat "$S/replies/$n" ;;
+  claim) [ -f "$S/claim_rc" ] || { echo "feat/row: free to push"; exit 0; }
+         cat "$S/claim_out" >&2; exit "$(cat "$S/claim_rc")" ;;
   send|stop) ;;
 esac
 EOF
@@ -38,8 +40,9 @@ case "$p" in
   *VERDICT*) n=$(( $(cat "$S/vn" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/vn"; cat "$S/verdicts/$n" ;;
 esac
 EOF
-chmod +x "$S/ctl" "$S/claude"
-export SJ_FLOW_CTL="$S/ctl" SJ_FLOW_CLAUDE="$S/claude" SANDBOX
+printf '#!/usr/bin/env bash\necho feat/row\n' > "$S/gh"
+chmod +x "$S/ctl" "$S/claude" "$S/gh"
+export SJ_FLOW_CTL="$S/ctl" SJ_FLOW_CLAUDE="$S/claude" SJ_FLOW_GH="$S/gh" SANDBOX
 
 spec() {  # spec <with-review 0|1> [max_rounds]
   local f="$SANDBOX/spec.toml"
@@ -48,7 +51,7 @@ spec() {  # spec <with-review 0|1> [max_rounds]
   [ "$1" = 1 ] && printf '[[steps]]\nrole = "review"\nprompt = "Review this pull request."\nmodel = "claude-sonnet-5-5"\n' >> "$f"
   python3 "$APP/bin/sj-job.py" spec "$f" > "$SANDBOX/spec.json"
 }
-fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
+fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide" "$S/claim_rc" "$S/claim_out"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
 reply() { printf '%s\n' "$2" > "$S/replies/$1"; }
 flow() { bash "$F" "$SANDBOX/spec.json" "$S/work" >/dev/null 2>&1; echo $?; }
 res() { jq -r ".$1" "$S/work/flow.result"; }
@@ -75,9 +78,11 @@ assert_eq "the PR is recorded" "$PR" "$(res pr)"
 assert_contains "the task ran in a worktree, with the protocol" "$(head -n 1 "$S/ctl.calls")" "--worktree"
 assert_contains "  …its prompt ends with the STATUS rules"     "$(cat "$S/ctl.calls")" "STATUS: done"
 assert_contains "  …and names the escalation list, the spec's own too" "$(cat "$S/ctl.calls")" "publishing a release"
+assert_contains "the PR's branch was claimed for the task agent" "$(grep '^claim' "$S/ctl.calls")" "claim feat/row --for 11111111-2222-4333-8444-555555555555"
+assert_contains "  …the working rules ask the agent to claim before a push" "$(cat "$S/ctl.calls")" "sj ctl claim <branch>"
 assert_contains "the task agent is stopped once approved" "$(tail -n 1 "$S/ctl.calls")" "stop 11111111"
 assert_contains "the review is read-only" "$(cat "$S/claude.calls")" "Bash(gh pr diff:*)"
-assert_eq "events: started, reply, verdict, end" "started reply reply verdict escalated" \
+assert_eq "events: started, reply, claim, verdict, end" "started reply claim reply verdict escalated" \
   "$(jq -r .event "$S/work/flow.jsonl" | tr '\n' ' ' | sed 's/ $//')"
 
 section "a question the coordinator may answer: answered, then done"
@@ -147,6 +152,22 @@ reply 1 "STATUS: done"
 flow >/dev/null
 assert_contains "the task step's own model wins" "$(grep '^run' "$S/ctl.calls")" "--model claude-haiku-5-5"
 
+section "collisions: the person decides, never the model"
+fresh; spec 1
+reply 1 "$PR
+STATUS: done"
+echo 5 > "$S/claim_rc"
+printf 'sj: feat/row is not yours to push to:\n  agent 99999999 (working) has it checked out in ~/w\n' > "$S/claim_out"
+assert_eq "the PR's branch is another agent's: escalated" 10 "$(flow)"
+assert_contains "  …as a collision, naming the other agent" "$(res reason)" "collision on $PR (feat/row): agent 99999999 (working)"
+check "  …before any review" test ! -f "$S/claude.calls"
+check "  …and the task agent is left running" bash -c '! grep -q "^stop" "$1"' _ "$S/ctl.calls"
+fresh; spec 0
+reply 1 "STATUS: question collision: feat/row: it is on origin, and this agent did not create it"
+assert_eq "a collision the agent reports: escalated" 10 "$(flow)"
+assert_contains "  …with what claim said" "$(res reason)" "collision: feat/row: it is on origin"
+check "  …without asking a model" test ! -f "$S/claude.calls"
+
 section "a permission prompt, a block, a timeout"
 fresh; spec 0; echo 3 > "$S/rc/1"
 assert_eq "permission prompt: escalated" 10 "$(flow)"
@@ -170,7 +191,7 @@ assert_eq "an escalated run is no failure" 0 "$rc"
 rec="$(ls "$HOME/.scrubjay/run/jobs/spec/"*.run | tail -n 1)"
 assert_eq "status escalated" escalated "$(jq -r .status "$rec")"
 assert_eq "its reason is the question" "approved by review: merge $PR?" "$(jq -r .reason "$rec")"
-assert_eq "the steps are in the record" 5 "$(jq '.flow | length' "$rec")"
+assert_eq "the steps are in the record" 6 "$(jq '.flow | length' "$rec")"
 assert_eq "the PR too" "$PR" "$(jq -r .pr "$rec")"
 assert_eq "the notify hook got it" escalated "$(jq -r .status "$SANDBOX/notified.json" 2>/dev/null)"
 out="$(SJ_JOB_UNIT_DIR="$SANDBOX/units" SJ_JOB_SYSTEMCTL=true bash "$APP/bin/sj-doctor.sh" jobs 2>&1 | sed "s/\x1b\[[0-9;]*m//g")"

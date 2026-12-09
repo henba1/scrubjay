@@ -323,6 +323,7 @@ sj ctl wait <sid> [--timeout S]           # until it stops working (default 180 
 sj ctl send <sid> [--wait S] -- <text>    # a prompt, only while it is idle at its prompt
 sj ctl interrupt <sid>                    # its stop key
 sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] -- <prompt>   # a task agent (below)
+sj ctl claim <branch>                     # before a push: free, or whose it is (below)
 sj stop <sid>                             # screen saved, session published, process stopped
 ```
 
@@ -341,6 +342,11 @@ sj stop <sid>                             # screen saved, session published, pro
   - A turn its starter did not send means you took it over (typed into it in Herdr, or attached):
     from then on it is an ordinary kept agent. Watching does not count.
   - `--keep` starts an ordinary kept agent instead.
+- **`sj ctl claim <branch>` comes before a push.** Exit 5 names the owner when another live agent's
+  checkout of the same repository (any clone) is on the branch, another live task claimed it, or it is
+  on origin or has an open pull request and the task did not create it. Otherwise exit 0, and a task
+  records the claim, so its later pushes to the branch pass. Without a task record, a branch already on
+  origin is never the caller's.
 
 - **A send is guarded.** It goes in only while the agent is at its prompt (hc's status `idle`, or
   `done` after a turn), and through hc's own guard, never `--force`: an agent that is working or
