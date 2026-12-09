@@ -215,6 +215,8 @@ perms='[.hooks.PermissionRequest[]?.hooks[]? | select(.command | test("live-sess
 check "PermissionRequest -> live-session registered once, async" bash -c 'jq -e "$0 == 1" "$1" >/dev/null' "$perms" "$settings"
 dupes='[.hooks.SessionStart[]?.hooks[]? | select(.command | test("dupe-guard")) | select(.async != true)] | length'
 check "SessionStart -> dupe-guard registered once, not async" bash -c 'jq -e "$0 == 1" "$1" >/dev/null' "$dupes" "$settings"
+guard='[.hooks.PreToolUse[]? | select(.matcher == "Bash") | .hooks[]? | select(.command | test("push-guard")) | select(.async != true)] | length'
+check "PreToolUse(Bash) -> push-guard registered once, not async" bash -c 'jq -e "$0 == 1" "$1" >/dev/null' "$guard" "$settings"
 check "next to sync-session, not instead of it" bash -c 'jq -e "[.hooks.SessionStart[].hooks[].command] | map(test(\"sync-session\")) | any" "$1" >/dev/null' _ "$settings"
 SCRUBJAY_TURN_PUBLISH=0 bash "$APP/bin/claude-sync.sh" >/dev/null 2>&1 || true
 check "SCRUBJAY_TURN_PUBLISH=0 leaves it out" bash -c 'jq -e "$0 == 0" "$1" >/dev/null' "$stops" "$settings"

@@ -61,6 +61,9 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   for the human (where the copy runs, how to attach), `additionalContext` telling the model to raise
   it first. Silent otherwise; its own hook because a hook's stdout is JSON only when all of it is.
   Registered by `bin/claude-sync.sh`. Tests: `tests/test_dupe_guard.sh`.
+- `hooks/push-guard.sh` — PreToolUse (Bash), task sessions only: each `git push` must pass `sj ctl claim`
+  for the branch it lands on; deletes, tags, `--all`/`--mirror` and `gh pr merge` are denied as the
+  owner's. Registered by `bin/claude-sync.sh`. Tests: `tests/test_push_guard.sh`.
 - `bin/keepers/<keeper>.sh` — **the keeper seam**: where a kept agent lives, and how sj finds, attaches
   to, reads and closes it (`sjk_*`; contract in `bin/keepers/README.md`). `SCRUBJAY_KEEPER` picks one
   (default `tmux`; `hc`, herdr-core terminals, is experimental). `bin/sj-keep.sh` starts agents through it
