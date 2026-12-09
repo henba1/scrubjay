@@ -116,6 +116,39 @@ assert_eq "notify got the record on stdin"   "$rid" "$(jq -r .run "$SANDBOX/noti
 assert_no_file "the lock is released"        "$HOME/.scrubjay/run/jobs/daily/.lock"
 assert_contains "status shows it" "$(bash "$J" status daily 2>&1)" "ok"
 
+section "the job log: a line per run, each run's output, both beside the records; old runs pruned"
+runs="$HOME/.scrubjay/run/jobs"; arch="$SCRUBJAY_LOCAL_CHATS/testhost/jobs"
+assert_contains "a line for the run" "$(cat "$runs/jobs.log")" "daily · $rid · ok · "
+assert_file "the run's output beside its record" "$runs/daily/$rid.log"
+assert_contains "  …which holds what pre printed" "$(cat "$runs/daily/$rid.log")" "# daily · $rid · ok"
+assert_file "the log is relayed"           "$arch/jobs.log"
+assert_file "the run's output too"         "$arch/daily/$rid.log"
+mkdir -p "$runs/daily/20200101-053000-dead"; : > "$runs/daily/20200101-053000-dead.run"; : > "$arch/daily/20200101-053000-dead.stream"
+: > "$runs/daily/scratch"   # not a run: left be
+printf '2020-01-01 05:42 · daily · 20200101-053000-dead · ok · 1m0s · session deadbeef\n' | cat - "$runs/jobs.log" > "$runs/jobs.log.t" && mv "$runs/jobs.log.t" "$runs/jobs.log"
+bash "$J" run daily >/dev/null 2>&1
+assert_no_file "an old run's files go"        "$runs/daily/20200101-053000-dead.run"
+assert_no_file "  …its work folder"           "$runs/daily/20200101-053000-dead"
+assert_no_file "  …and the archive's copy"    "$arch/daily/20200101-053000-dead.stream"
+assert_file    "what is no run stays"         "$runs/daily/scratch"
+assert_file    "this run stays"               "$runs/daily/$rid.run"
+assert_eq "an old line goes, the runs stay" "0 2" "$(grep -c '^2020-' "$runs/jobs.log") $(grep -c ' · daily · ' "$runs/jobs.log")"
+SCRUBJAY_JOB_KEEP_DAYS=0 bash -c ': > "$1/daily/20200101-053000-keep.run"; bash "$2" run daily' _ "$runs" "$J" >/dev/null 2>&1
+assert_file "SCRUBJAY_JOB_KEEP_DAYS=0 keeps all" "$runs/daily/20200101-053000-keep.run"
+rm -f "$runs/daily/20200101-053000-keep.run" "$runs/daily/scratch"
+
+section "the doctor: where the job log is; a failed run counts for a day"
+doc() { SCRUBJAY_TRANSCRIPT_BACKEND=local SJ_JOB_UNIT_DIR="$SANDBOX/units" SJ_JOB_SYSTEMCTL=true bash "$APP/bin/sj-doctor.sh" jobs 2>&1 | sed "s/\x1b\[[0-9;]*m//g"; }
+mkdir -p "$SANDBOX/units"; : > "$SANDBOX/units/scrubjay-job-daily.timer"
+assert_contains "it names the log in the archive" "$(doc)" "job log: $SCRUBJAY_LOCAL_CHATS/testhost/jobs/jobs.log"
+last="$(ls "$runs/daily/"*.run | tail -n 1)"
+jq '.status = "failed" | .reason = "claude exited 1 (prompt)"' "$last" > "$last.t" && mv "$last.t" "$last"
+assert_contains "a failed run today: ✗" "$(doc)" "✗ job daily: last run failed"
+touch -d '2 days ago' "$last" 2>/dev/null || touch -t "$(date -v-2d +%Y%m%d%H%M 2>/dev/null)" "$last"
+out="$(doc)"
+assert_contains "two days on: a note, no ✗" "$out" "over a day ago, no longer counted"
+case "$out" in *"✗ job daily"*) _no "  …and no ✗" "$out" ;; *) _ok "  …and no ✗" ;; esac
+
 section "an overlapping run is a skipped record, not a second agent"
 mkdir -p "$HOME/.scrubjay/run/jobs/daily/.lock"; sleep 300 & holder=$!
 echo "$holder" > "$HOME/.scrubjay/run/jobs/daily/.lock/pid"; echo "R1" > "$HOME/.scrubjay/run/jobs/daily/.lock/run"

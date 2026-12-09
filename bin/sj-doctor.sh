@@ -411,7 +411,7 @@ doctor_sessions() {
 
 doctor_jobs() {
   head_ "jobs"
-  local here n s r st units any=0 sc="${SJ_JOB_SYSTEMCTL:-systemctl}" tmp
+  local here n s r st age units any=0 sc="${SJ_JOB_SYSTEMCTL:-systemctl}" tmp
   tmp="$(mktemp)" || return 0   # the spec's errors, apart from the JSON a good one prints
   here="$(sj_host)"; units="${SJ_JOB_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
   for f in "$(sj_jobs_dir 2>/dev/null)"/*.toml; do
@@ -429,11 +429,24 @@ doctor_jobs() {
     if [ -z "$r" ]; then note "job $n: no run yet"
     else
       st="$(jq -r '"\(.status) \(.start)\(if .reason != "" then " · " + .reason else "" end)"' "$r" 2>/dev/null)"
-      case "$st" in ok*|skipped*) ok "job $n: last run $st" ;; *) bad "job $n: last run $st" "sj job log $n" ;; esac
+      # A failed run is a ✗ for a day: the next run either clears it or fails anew.
+      age=$(( $(date +%s) - $(sj_mtime "$r" || date +%s) ))
+      case "$st" in
+        ok*|skipped*) ok "job $n: last run $st" ;;
+        *) if [ "$age" -lt 86400 ]; then bad "job $n: last run $st" "sj job log $n"
+           else note "job $n: last run $st (over a day ago, no longer counted)"; fi ;;
+      esac
     fi
   done
   rm -f "$tmp"
   if [ "$any" = 0 ]; then note "no jobs run on $here"; return 0; fi
+  # Where a person reads how runs went: the archive's copy, else this machine's.
+  local jl on=""; jl="$(sj_pretty_path "$(sj_runs_dir)/jobs.log")"
+  case "$backend" in
+    local)    [ -n "${SCRUBJAY_LOCAL_CHATS:-}" ] && jl="$(sj_pretty_path "$SCRUBJAY_LOCAL_CHATS/$here/jobs/jobs.log")" ;;
+    rsync-wg) [ -n "${SCRUBJAY_WG_TARGET:-}" ] && jl="${SCRUBJAY_WG_TARGET%/}/$here/jobs/jobs.log" on=" (on the receiver)" ;;
+  esac
+  note "job log: $jl$on — a line per run, each run's output beside its record (<job>/<run>.log), kept ${SCRUBJAY_JOB_KEEP_DAYS:-30} days"
   if sj_has loginctl && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
     bad "linger is off: timers do not fire after a reboot until you log in" "sudo loginctl enable-linger $(id -un)"
   fi

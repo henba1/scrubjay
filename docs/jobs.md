@@ -120,6 +120,18 @@ find a gap in the allow-list after the first runs.
 Status is `failed` when claude reports an error result, whatever its exit code was. The extension is
 `.run`, not `.json`, because the archive tools read `.json` files as transcripts.
 
+## The job log
+
+`<archive>/<host>/jobs/jobs.log` has one line per run: when it ended, job, run id, status, how long
+it took, why it was not `ok`, and its session. Each run's own output (what `pre` printed, claude's
+stderr, the `on_failure` session's stderr) is `<job>/<run-id>.log`, beside its record. The runner
+keeps both under `~/.scrubjay/run/jobs/` too. `/sjdoctor` names the log's path.
+
+Each run deletes that job's runs older than `SCRUBJAY_JOB_KEEP_DAYS` (30), and their lines in the log.
+It does this on the runner, and also in the archive when that is a folder on the runner (the `local`
+backend). A receiver reached over the network keeps what it was sent; prune it there if needed. A
+failed last run is a ✗ in `/sjdoctor` for a day, then a note.
+
 The catalogue row of a run carries `job=`, `run=` and `trigger=`, and is titled
 `<job> · <date>` instead of by a model.
 
