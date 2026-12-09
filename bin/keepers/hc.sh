@@ -130,17 +130,27 @@ sjk_groups() {
 # sjk_group_name <name> — a group name hc accepts: 1-32 of a-z 0-9 - _, room left for a -N
 sjk_group_name() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-' | cut -c1-28; }
 
+# sjk_hc_space <folder> — the Herdr app space a kept agent in that folder shows in: one per folder, the
+# agents in it one tab each. The app shows only terminals labelled herdr.space; an id it does not know
+# becomes a new space named after the folder. No `/` in it: the app reads `<machine>/` as a prefix.
+# SCRUBJAY_HC_APP=off leaves kept agents out of the app (a closed pane or tab there ends its agent).
+sjk_hc_space() {
+  local d; d="$(sj_realpath "$1" 2>/dev/null)"; [ -n "$d" ] || d="$1"   # a symlinked folder: one space
+  printf 'sj-%s-%s' "$(printf '%s' "${d##*/}" | tr -c 'A-Za-z0-9._-' '_')" "$(printf '%s' "$d" | cksum | cut -d' ' -f1)"
+}
+
 # sjk_start <group> <attach 0|1> <harness> -- <argv…> — run argv in a new kept terminal of that name,
 # in this folder; with attach 1, put this terminal on it until the person detaches. Never a child of
 # the terminal it was started from (hc would end it with its parent) unless SJK_PARENT names one, and
 # then one that outlives it. No notes typed into either.
 sjk_start() {
-  local g="$1" attach="$2" h="$3" parent=(--no-parent); shift 3; [ "${1:-}" = -- ] && shift
+  local g="$1" attach="$2" h="$3" parent=(--no-parent) app=(); shift 3; [ "${1:-}" = -- ] && shift
   # A task agent (sj ctl run, from inside hc): the caller's child, so Herdr shows it under the
-  # caller's tab, and --outlive-parent so it is never ended with it.
-  [ -n "${SJK_PARENT:-}" ] && parent=(--parent "$SJK_PARENT" --outlive-parent)
+  # caller's tab, and --outlive-parent so it is never ended with it. It needs no space of its own.
+  if [ -n "${SJK_PARENT:-}" ]; then parent=(--parent "$SJK_PARENT" --outlive-parent)
+  elif [ "${SCRUBJAY_HC_APP:-on}" != off ]; then app=(--label "herdr.space=$(sjk_hc_space "$PWD")"); fi
   sj_hc run --bg --keep "${parent[@]}" --no-notify --name "$g" --cwd "$PWD" \
-    --label "sj.harness=$h" --label "sj.host=$(sj_host)" -- "$@" >/dev/null 2>&1 || return 1
+    --label "sj.harness=$h" --label "sj.host=$(sj_host)" "${app[@]+"${app[@]}"}" -- "$@" >/dev/null 2>&1 || return 1
   [ "$attach" = 1 ] || return 0
   sjk_view "$g"
   return 0

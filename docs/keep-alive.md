@@ -297,6 +297,10 @@ What changes:
 - **One copy per conversation.** `claude resume <sid>`, `claude --resume <sid>` and `sj resume` attach to
   a copy that still runs in a kept terminal instead of starting a second one.
 
+- **They show in the Herdr app.** The app shows only terminals labelled `herdr.space`, so each kept agent
+  gets one: a space per folder, named after it, with one tab per agent. Closing an agent's pane, tab or
+  space in the app ends that agent. `SCRUBJAY_HC_APP=off` leaves them out of the app.
+
 - **tmux shows, hc keeps.** The status bar finds an agent in the pane whose `sj attach` shows its
   terminal; the `sj` picker opens a terminal in a tmux window of its name (reusing one that is open),
   or attaches in place outside tmux.
