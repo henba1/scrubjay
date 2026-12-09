@@ -1355,13 +1355,14 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
 <a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Review this pull request against the task."</span>
 </code></pre></div>
 <ul>
-<li><strong>Task:</strong> a kept task agent (<code>sj ctl run</code>), so it can be watched and steered. Its prompt ends with the
+<li><strong>Task:</strong> a kept task agent (<code>sj ctl run</code>), so it can be watched and steered. It runs on the step's
+  <code>model</code>, else the job's. Its prompt ends with the
   working rules: what it must never do itself, and that every reply ends with <code>STATUS: done</code>,
   <code>STATUS: question &lt;q&gt;</code> or <code>STATUS: blocked &lt;why&gt;</code>, after the URL of any pull request it made.</li>
 <li><strong>Questions:</strong> a short <code>claude -p</code> answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
   seen outside the repository besides its own pull request.</li>
-<li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> that ends with <code>VERDICT: approve</code> or
+<li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> (the step's <code>model</code>, else the job's) that ends with <code>VERDICT: approve</code> or
   <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent.</li>
 <li><strong>Escalated:</strong> the run ends with status <code>escalated</code> and the question as its reason, pushed to you
   like any job result; <code>/sjdoctor</code> lists it. An approved review ends there too: <em>merge #N?</em> A task agent
