@@ -1363,14 +1363,18 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
   seen outside the repository besides its own pull request.</li>
 <li><strong>Collisions:</strong> the working rules make the task agent run <code>sj ctl claim &lt;branch&gt;</code> before every push,
-  and report a refusal as <code>STATUS: question collision: …</code>. A collision always goes to you, never to
+  and report a refusal as <code>STATUS: question collision: …</code>. A hook enforces it (<code>hooks/push-guard.sh</code>):
+  in a task session, a <code>git push</code> to a branch the claim refuses is denied, and so are deleting a remote
+  branch, pushing tags, <code>--all</code> / <code>--mirror</code> and <code>gh pr merge</code>. A collision always goes to you, never to
   the model. Before the review, the coordinator claims the pull request's branch for the task agent
   itself: a branch another agent works on or the task did not create ends the run as <code>escalated</code>.</li>
 <li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> (the step's <code>model</code>, else the job's) that ends with <code>VERDICT: approve</code> or
   <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent.</li>
 <li><strong>Escalated:</strong> the run ends with status <code>escalated</code> and the question as its reason, pushed to you
-  like any job result; <code>/sjdoctor</code> lists it. An approved review ends there too: <em>merge #N?</em> A task agent
-  left waiting for you is no longer stopped when idle.</li>
+  like any job result; <code>/sjdoctor</code> lists it. An approved review ends there too: <em>merge #N?</em>, once
+  the pull request's CI checks are done (up to <code>SCRUBJAY_FLOW_CI_WAIT</code>, 10 min). Failing checks, or ones
+  still running, are named in the question: <em>approved by review, but CI fails: test: merge #N
+  anyway?</em> A task agent left waiting for you is no longer stopped when idle.</li>
 </ul>
 <p>The record's <code>flow</code> holds every step, reply, decision and verdict.</p>
 <h2 id="later">Later<a class="headerlink" href="#later" title="Permanent link">&para;</a></h2>
