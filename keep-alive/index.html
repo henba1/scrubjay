@@ -1599,17 +1599,34 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>sj<span class="w"> </span>ctl<span class="w"> </span><span class="nb">wait</span><span class="w"> </span>&lt;sid&gt;<span class="w"> </span><span class="o">[</span>--timeout<span class="w"> </span>S<span class="o">]</span><span class="w">           </span><span class="c1"># until it stops working (default 180 s)</span>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>sj<span class="w"> </span>ctl<span class="w"> </span>send<span class="w"> </span>&lt;sid&gt;<span class="w"> </span><span class="o">[</span>--wait<span class="w"> </span>S<span class="o">]</span><span class="w"> </span>--<span class="w"> </span>&lt;text&gt;<span class="w">    </span><span class="c1"># a prompt, only while it is idle at its prompt</span>
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>sj<span class="w"> </span>ctl<span class="w"> </span>interrupt<span class="w"> </span>&lt;sid&gt;<span class="w">                    </span><span class="c1"># its stop key</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>sj<span class="w"> </span>ctl<span class="w"> </span>run<span class="w"> </span><span class="o">[</span>--cwd<span class="w"> </span>DIR<span class="o">]</span><span class="w"> </span>--<span class="w"> </span>&lt;prompt&gt;<span class="w">        </span><span class="c1"># a new kept Claude session, starting on the prompt</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>sj<span class="w"> </span>ctl<span class="w"> </span>run<span class="w"> </span><span class="o">[</span>--cwd<span class="w"> </span>DIR<span class="o">]</span><span class="w"> </span><span class="o">[</span>--worktree<span class="o">]</span><span class="w"> </span><span class="o">[</span>--wait<span class="w"> </span>S<span class="o">]</span><span class="w"> </span><span class="o">[</span>--keep<span class="o">]</span><span class="w"> </span>--<span class="w"> </span>&lt;prompt&gt;<span class="w">   </span><span class="c1"># a task agent (below)</span>
 <a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>sj<span class="w"> </span>stop<span class="w"> </span>&lt;sid&gt;<span class="w">                             </span><span class="c1"># screen saved, session published, process stopped</span>
 </code></pre></div>
 <p><code>/sjctl</code> does the same from a session, and tells the agent the rules.</p>
 <ul>
-<li><strong>A send is guarded.</strong> It goes in only while the agent is at its prompt (hc's status <code>idle</code>, or
+<li><strong><code>sj ctl run</code> starts a task agent</strong>, which cleans up after itself:</li>
+<li>Started from inside hc, it is the caller's child (<code>--outlive-parent</code>): Herdr shows it under the
+    caller's tab, where you can watch it.</li>
+<li>The reaper stops it (screen saved, session published) once its turn has ended and it sat idle 30
+    min (<code>SCRUBJAY_TASK_AFTER</code>), or at once when the session that started it is gone.</li>
+<li><code>--worktree</code> runs it in a new git worktree of the folder's repository, on its own branch. Stopping
+    the task removes the worktree and branch, unless something in them is unsaved: uncommitted
+    changes, or commits that are neither on the base nor pushed. Then they stay, and the reap log
+    says where.</li>
+<li><code>--wait S</code> waits until its turn ends, prints its last reply and stops it: delegate, answer, done.</li>
+<li>A turn its starter did not send means you took it over (typed into it in Herdr, or attached):
+    from then on it is an ordinary kept agent. Watching does not count.</li>
+<li>
+<p><code>--keep</code> starts an ordinary kept agent instead.</p>
+</li>
+<li>
+<p><strong>A send is guarded.</strong> It goes in only while the agent is at its prompt (hc's status <code>idle</code>, or
   <code>done</code> after a turn), and through hc's own guard, never <code>--force</code>: an agent that is working or
   stopped at a permission prompt refuses it (exit 9), and a send waits while a human is typing a
   draft into it. Sending and interrupting therefore need the hc keeper. Under
   tmux they are refused, because <code>tmux send-keys</code> would type into a permission dialog as readily as
-  into a prompt.</li>
+  into a prompt.</p>
+</li>
 <li><strong>A permission prompt is a human's.</strong> No <code>sj ctl</code> command answers one or changes an agent's mode.
   Add these to <code>permissions.deny</code> in your data repo's <code>settings/settings.base.json</code> so the raw ways
   in are closed too, and allow <code>sj ctl</code> itself so steering doesn't prompt:</li>

@@ -1404,6 +1404,10 @@ editing needed:</p>
 <td>don't sweep for sessions that ended without a clean exit</td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_TASK_AFTER=1800</code></td>
+<td>seconds a task agent (<code>sj ctl run</code>) may sit idle after its turn before the reaper stops it and removes its clean worktree</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_REAP=on</code></td>
 <td>stop stray kept agents after saving their screen and publishing them: detached and idle 24 h (warned at 12 h), a duplicate copy of one conversation quiet 30 min, idle 12 h under memory pressure. <code>warn</code> only logs, <code>off</code> never runs. Thresholds <code>SCRUBJAY_REAP_WARN</code>/<code>_AFTER</code>/<code>_DUP_AFTER</code> (seconds). See <a href="../keep-alive/#stray-agents-are-reaped">Keeping agents alive</a></td>
 </tr>
