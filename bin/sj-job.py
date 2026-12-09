@@ -23,6 +23,8 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 HARNESSES = {"claude"}                      # v1: the runner builds claude -p commands only
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 MODES = {"dontAsk", "acceptEdits", "plan", "manual"}   # never bypassPermissions or auto
+ROLES = ("task", "review")                   # a workflow's steps (bin/sj-flow.sh); the coordinator is the runner
+STEP_KEYS = {"id", "role", "prompt", "model", "worktree", "timeout"}
 UNITS = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hr": 3600}
 
 
@@ -59,7 +61,10 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         errs.append(f"name '{name}' must match the file name '{path.stem}'")
     if not NAME.match(name):
         errs.append(f"name '{name}': lower-case letters, digits and '-' only")
-    for k in ("host", "cwd", "when", "prompt"):
+    # A job with [[steps]] is a workflow (bin/sj-flow.sh): its prompts are in the steps. Without `when` a
+    # job runs only by hand (sj job run).
+    steps_raw = s.get("steps", [])
+    for k in ("host", "cwd") + (() if steps_raw else ("prompt",)):
         if not isinstance(s.get(k), str) or not s.get(k).strip():
             errs.append(f"'{k}' is required")
     harness = s.get("harness", "claude")
@@ -93,6 +98,37 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     if not (isinstance(turns, list) and all(isinstance(t, dict) and isinstance(t.get("prompt"), str) for t in turns)):
         errs.append("each [[turns]] entry needs a 'prompt'")
         turns = []
+    steps = []
+    if not isinstance(steps_raw, list):
+        errs.append("'steps' is a list of [[steps]] tables")
+        steps_raw = []
+    for i, st in enumerate(steps_raw):
+        where = f"step {i + 1}"
+        if not isinstance(st, dict):
+            errs.append(f"{where}: a table"); continue
+        role = st.get("role", "")
+        if role not in ROLES:
+            errs.append(f"{where}: role '{role}': one of {', '.join(ROLES)}")
+        if not isinstance(st.get("prompt"), str) or not st["prompt"].strip():
+            errs.append(f"{where}: 'prompt' is required")
+        for k in st:
+            if k not in STEP_KEYS:
+                errs.append(f"{where}: unknown key '{k}'")
+        for k in ("id", "model", "prompt"):
+            if k in st and not isinstance(st[k], str):
+                errs.append(f"{where}: '{k}' must be a string")
+        if "worktree" in st and not isinstance(st["worktree"], bool):
+            errs.append(f"{where}: 'worktree' must be true or false")
+        stt = st.get("timeout", timeout)
+        ssec = seconds(stt) if isinstance(stt, (str, int)) and not isinstance(stt, bool) else None
+        if not ssec:
+            errs.append(f"{where}: timeout '{stt}': a number with s, min or h")
+        steps.append({"id": st.get("id") or f"{role}{i + 1}", "role": role, "prompt": sub(st.get("prompt", "")),
+                      "model": st.get("model", ""), "worktree": st.get("worktree", False) is True,
+                      "timeout_s": ssec or 0})
+    roles = [x["role"] for x in steps]
+    if steps and (roles.count("task") != 1 or roles[0] != "task" or roles.count("review") > 1):
+        errs.append("steps: one task step first, then at most one review step (for now)")
     out = {
         "name": name, "file": str(path), "description": s.get("description", ""),
         "host": s.get("host", ""), "cwd": cwd, "harness": harness,
@@ -103,6 +139,9 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         "turns": [sub(t["prompt"]) for t in turns],
         "on_failure": sub(s.get("on_failure", "")),
         "enabled": s.get("enabled", True) is True,
+        "steps": steps, "coordinator_model": s.get("coordinator_model", ""),
+        "max_rounds": s.get("max_rounds", 2) if isinstance(s.get("max_rounds", 2), int) else 2,
+        "escalate": [x for x in s.get("escalate", []) if isinstance(x, str)] if isinstance(s.get("escalate", []), list) else [],
     }
     known = set(out) | {"profile"}
     for k in raw:

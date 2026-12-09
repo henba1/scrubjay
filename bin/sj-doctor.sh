@@ -421,8 +421,9 @@ doctor_jobs() {
     [ "$(printf '%s' "$s" | jq -r .host)" = "$here" ] || continue
     any=1
     if [ "$(printf '%s' "$s" | jq -r .enabled)" != true ]; then note "job $n: disabled in its spec"; continue; fi
-    if [ ! -f "$units/scrubjay-job-$n.timer" ]; then bad "job $n: no timer installed" "sj job install"; continue; fi
-    if sj_has "$sc" && ! "$sc" --user is-enabled "scrubjay-job-$n.timer" >/dev/null 2>&1; then
+    if [ -z "$(printf '%s' "$s" | jq -r .when)" ]; then note "job $n: no schedule, run by hand (sj job run $n)"
+    elif [ ! -f "$units/scrubjay-job-$n.timer" ]; then bad "job $n: no timer installed" "sj job install"; continue
+    elif sj_has "$sc" && ! "$sc" --user is-enabled "scrubjay-job-$n.timer" >/dev/null 2>&1; then
       bad "job $n: its timer is not enabled" "sj job enable $n"
     else ok "job $n: timer installed ($(printf '%s' "$s" | jq -r .when))"; fi
     r=""; for x in "$(sj_runs_dir)/$n"/*.run; do [ -f "$x" ] && r="$x"; done
@@ -433,6 +434,7 @@ doctor_jobs() {
       age=$(( $(date +%s) - $(sj_mtime "$r" || date +%s) ))
       case "$st" in
         ok*|skipped*) ok "job $n: last run $st" ;;
+        escalated*) note "job $n: waits for you: ${st#escalated }" ;;
         *) if [ "$age" -lt 86400 ]; then bad "job $n: last run $st" "sj job log $n"
            else note "job $n: last run $st (over a day ago, no longer counted)"; fi ;;
       esac
