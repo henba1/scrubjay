@@ -672,6 +672,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-job-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The job log
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scheduling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1074,6 +1085,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#the-job-log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The job log
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#scheduling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1262,6 +1284,15 @@ find a gap in the allow-list after the first runs.</p>
 </table>
 <p>Status is <code>failed</code> when claude reports an error result, whatever its exit code was. The extension is
 <code>.run</code>, not <code>.json</code>, because the archive tools read <code>.json</code> files as transcripts.</p>
+<h2 id="the-job-log">The job log<a class="headerlink" href="#the-job-log" title="Permanent link">&para;</a></h2>
+<p><code>&lt;archive&gt;/&lt;host&gt;/jobs/jobs.log</code> has one line per run: when it ended, job, run id, status, how long
+it took, why it was not <code>ok</code>, and its session. Each run's own output (what <code>pre</code> printed, claude's
+stderr, the <code>on_failure</code> session's stderr) is <code>&lt;job&gt;/&lt;run-id&gt;.log</code>, beside its record. The runner
+keeps both under <code>~/.scrubjay/run/jobs/</code> too. <code>/sjdoctor</code> names the log's path.</p>
+<p>Each run deletes that job's runs older than <code>SCRUBJAY_JOB_KEEP_DAYS</code> (30), and their lines in the log.
+It does this on the runner, and also in the archive when that is a folder on the runner (the <code>local</code>
+backend). A receiver reached over the network keeps what it was sent; prune it there if needed. A
+failed last run is a ✗ in <code>/sjdoctor</code> for a day, then a note.</p>
 <p>The catalogue row of a run carries <code>job=</code>, <code>run=</code> and <code>trigger=</code>, and is titled
 <code>&lt;job&gt; · &lt;date&gt;</code> instead of by a model.</p>
 <h2 id="scheduling">Scheduling<a class="headerlink" href="#scheduling" title="Permanent link">&para;</a></h2>

@@ -1404,6 +1404,10 @@ editing needed:</p>
 <td>don't sweep for sessions that ended without a clean exit</td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_JOB_KEEP_DAYS=30</code></td>
+<td>days a job's runs (records, streams, output, log lines) are kept, here and in a <code>local</code> archive; <code>0</code> keeps all</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_TASK_AFTER=1800</code></td>
 <td>seconds a task agent (<code>sj ctl run</code>) may sit idle after its turn before the reaper stops it and removes its clean worktree</td>
 </tr>
