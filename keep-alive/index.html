@@ -1605,7 +1605,8 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>sj<span class="w"> </span>ctl<span class="w"> </span>send<span class="w"> </span>&lt;sid&gt;<span class="w"> </span><span class="o">[</span>--wait<span class="w"> </span>S<span class="o">]</span><span class="w"> </span>--<span class="w"> </span>&lt;text&gt;<span class="w">    </span><span class="c1"># a prompt, only while it is idle at its prompt</span>
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>sj<span class="w"> </span>ctl<span class="w"> </span>interrupt<span class="w"> </span>&lt;sid&gt;<span class="w">                    </span><span class="c1"># its stop key</span>
 <a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>sj<span class="w"> </span>ctl<span class="w"> </span>run<span class="w"> </span><span class="o">[</span>--cwd<span class="w"> </span>DIR<span class="o">]</span><span class="w"> </span><span class="o">[</span>--model<span class="w"> </span>M<span class="o">]</span><span class="w"> </span><span class="o">[</span>--worktree<span class="o">]</span><span class="w"> </span><span class="o">[</span>--wait<span class="w"> </span>S<span class="o">]</span><span class="w"> </span><span class="o">[</span>--keep<span class="o">]</span><span class="w"> </span>--<span class="w"> </span>&lt;prompt&gt;<span class="w">   </span><span class="c1"># a task agent (below)</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>sj<span class="w"> </span>stop<span class="w"> </span>&lt;sid&gt;<span class="w">                             </span><span class="c1"># screen saved, session published, process stopped</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>sj<span class="w"> </span>ctl<span class="w"> </span>claim<span class="w"> </span>&lt;branch&gt;<span class="w">                     </span><span class="c1"># before a push: free, or whose it is (below)</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>sj<span class="w"> </span>stop<span class="w"> </span>&lt;sid&gt;<span class="w">                             </span><span class="c1"># screen saved, session published, process stopped</span>
 </code></pre></div>
 <p><code>/sjctl</code> does the same from a session, and tells the agent the rules.</p>
 <ul>
@@ -1621,8 +1622,13 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
 <li><code>--wait S</code> waits until its turn ends, prints its last reply and stops it: delegate, answer, done.</li>
 <li>A turn its starter did not send means you took it over (typed into it in Herdr, or attached):
     from then on it is an ordinary kept agent. Watching does not count.</li>
+<li><code>--keep</code> starts an ordinary kept agent instead.</li>
 <li>
-<p><code>--keep</code> starts an ordinary kept agent instead.</p>
+<p><strong><code>sj ctl claim &lt;branch&gt;</code> comes before a push.</strong> Exit 5 names the owner when another live agent's
+  checkout of the same repository (any clone) is on the branch, another live task claimed it, or it is
+  on origin or has an open pull request and the task did not create it. Otherwise exit 0, and a task
+  records the claim, so its later pushes to the branch pass. Without a task record, a branch already on
+  origin is never the caller's.</p>
 </li>
 <li>
 <p><strong>A send is guarded.</strong> It goes in only while the agent is at its prompt (hc's status <code>idle</code>, or

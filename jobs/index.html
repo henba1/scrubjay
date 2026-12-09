@@ -1362,6 +1362,10 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
 <li><strong>Questions:</strong> a short <code>claude -p</code> answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
   seen outside the repository besides its own pull request.</li>
+<li><strong>Collisions:</strong> the working rules make the task agent run <code>sj ctl claim &lt;branch&gt;</code> before every push,
+  and report a refusal as <code>STATUS: question collision: …</code>. A collision always goes to you, never to
+  the model. Before the review, the coordinator claims the pull request's branch for the task agent
+  itself: a branch another agent works on or the task did not create ends the run as <code>escalated</code>.</li>
 <li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> (the step's <code>model</code>, else the job's) that ends with <code>VERDICT: approve</code> or
   <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent.</li>
 <li><strong>Escalated:</strong> the run ends with status <code>escalated</code> and the question as its reason, pushed to you
