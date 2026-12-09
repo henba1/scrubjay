@@ -146,6 +146,11 @@ assert_contains "  …shown under its tab in Herdr" "$out" "under this terminal 
 out="$(cd "$SANDBOX/proj" && HC_TERMINAL_ID=t9 bash "$SJ" ctl run --keep -- "x" 2>&1)"
 assert_no_file "--keep: no task record" "$RUN/tasks/sj-claude-proj"
 assert_contains "  …and nobody's child" "$(calls | grep '^run')" "--no-parent"
+: > "$SANDBOX/hc.calls"; rm -rf "$RUN/tasks"
+out="$(cd "$SANDBOX/proj" && bash "$SJ" ctl run --model claude-haiku-5-5 -- "x" 2>&1)"
+assert_contains "--model: on the agent's command line" "$(calls | grep '^run')" "--model claude-haiku-5-5 x"
+check_fails "--model without a name: refused" bash -c 'cd "$1" && bash "$2" ctl run --model "" -- x' _ "$SANDBOX/proj" "$SJ"
+rm -rf "$RUN/tasks"
 check_fails "--worktree outside a repository" bash -c 'cd "$1" && bash "$2" ctl run --worktree -- x' _ "$SANDBOX/proj" "$SJ"
 R="$SANDBOX/repo"; git init -q -b main "$R" && git -C "$R" -c user.name=t -c user.email=t@x commit -q --allow-empty -m base
 out="$(cd "$R" && bash "$SJ" ctl run --worktree -- "x" 2>&1)"

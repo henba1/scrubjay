@@ -574,7 +574,7 @@ usage: sj ctl ls                                  this machine's live agents: id
                                                   --since, only a reply written from epoch T on. Exit 3:
                                                   it waits at a permission prompt; 4: still working
        sj ctl interrupt <sid>                     its stop key (hc keeper)
-       sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] [--porcelain] -- <prompt>
+       sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] [--porcelain] -- <prompt>
                                                   a new kept Claude session starting on <prompt>: a task
                                                   agent, stopped (screen saved, published) once its turn
                                                   ended and it sat idle 30 min, or its starter is gone.
@@ -720,14 +720,15 @@ cmd_ctl() {
   esac
 }
 
-# ctl_run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt> — start a kept Claude session. A
+# ctl_run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] -- <prompt> — start a kept Claude session. A
 # task agent unless --keep: <run>/tasks/<group> (sj_task_file in bin/lib.sh) says who started it and
 # what it owns, and bin/sj-reap.sh stops it once done. Started from inside hc, it is the caller's child.
 ctl_run() {
-  local cwd="$PWD" wt=0 wait="" keep=0 porcelain=0 name repo base branch dir sid="" t i st reply
+  local cwd="$PWD" model="" wt=0 wait="" keep=0 porcelain=0 name repo base branch dir sid="" t i st reply
   while [ $# -gt 0 ]; do
     case "$1" in
       --cwd) cwd="${2:-}"; shift 2 ;;
+      --model) model="${2:-}"; [ -n "$model" ] || { say "--model takes a model name"; return 2; }; shift 2 ;;
       --worktree) wt=1; shift ;;
       --wait) wait="${2:-}"; case "$wait" in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
       --keep) keep=1; shift ;;
@@ -737,7 +738,7 @@ ctl_run() {
       *) break ;;
     esac
   done
-  [ -n "${*}" ] || { say "nothing to run: sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>"; return 2; }
+  [ -n "${*}" ] || { say "nothing to run: sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] -- <prompt>"; return 2; }
   [ -d "$cwd" ] || { say "no folder $cwd"; return 1; }
   [ "$wt" = 1 ] && [ "$keep" = 1 ] && { say "--worktree belongs to a task: not with --keep"; return 2; }
   if [ "$wt" = 1 ]; then
@@ -749,7 +750,8 @@ ctl_run() {
     git -C "$repo" worktree add -q -b "$branch" "$dir" "$base" 2>/dev/null || { say "--worktree: git could not add $dir"; return 1; }
     cwd="$dir"
   fi
-  local parent=() idarg=()
+  local parent=() idarg=() modelarg=()
+  [ -n "$model" ] && modelarg=(--model "$model")
   [ "$keep" = 0 ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ "$(sj_keeper)" = hc ] && parent=(--parent "$HC_TERMINAL_ID")
   # A task gets its session id up front: the catalogue marks that session, and only it, as a task
   # (sj_log_row: task=<starter>), and --wait needs no lookup. The env reaches the agent through
@@ -759,7 +761,7 @@ ctl_run() {
     idarg=(--session-id "$sid")
     export SCRUBJAY_TASK_SESSION="$sid" SCRUBJAY_TASK_PARENT="${CLAUDE_CODE_SESSION_ID:-${SCRUBJAY_SESSION_ID:-person}}"
   fi
-  name="$(cd "$cwd" && bash "$APP/bin/sj-keep.sh" --detach "${parent[@]+"${parent[@]}"}" --as claude -- "$CLAUDE_BIN" "${idarg[@]+"${idarg[@]}"}" "$*" | tail -n 1)" || name=""
+  name="$(cd "$cwd" && bash "$APP/bin/sj-keep.sh" --detach "${parent[@]+"${parent[@]}"}" --as claude -- "$CLAUDE_BIN" "${idarg[@]+"${idarg[@]}"}" "${modelarg[@]+"${modelarg[@]}"}" "$*" | tail -n 1)" || name=""
   if [ -z "$name" ]; then
     say "could not start a kept session in $cwd"
     [ "$wt" = 1 ] && git -C "$repo" worktree remove "$dir" 2>/dev/null && git -C "$repo" branch -q -D "$branch" 2>/dev/null

@@ -132,10 +132,12 @@ until_done() {
 TASK_PROMPT="$(jf '.steps[0].prompt')"
 TSEC="$(jf '.steps[0].timeout_s')"
 CMODEL="$(jf '.coordinator_model // empty')"
-RMODEL="$(jf '.steps[1].model // empty')"
+TMODEL="$(jf '(.steps[0].model | select(. != "")) // .model // empty')"   # a step's model, else the job's
+RMODEL="$(jf '(.steps[1].model | select(. != "")) // .model // empty')"
 ROUNDS="$(jf '.max_rounds')"
 PR="" SID="" NAME="" TCWD=""
 args=(run --porcelain --cwd "$(jf .cwd)")
+[ -n "$TMODEL" ] && args+=(--model "$TMODEL")
 [ "$(jf '.steps[0].worktree')" = true ] && args+=(--worktree)
 line="$("${CTL[@]}" "${args[@]}" -- "$TASK_PROMPT
 

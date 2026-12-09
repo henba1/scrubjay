@@ -131,6 +131,22 @@ assert_eq "exit: escalated" 10 "$(flow)"
 assert_contains "it was asked for the STATUS line" "$(grep '^send' "$S/ctl.calls")" "STATUS line"
 assert_contains "then escalated" "$(res reason)" "without a STATUS line"
 
+section "models: a step's own, else the job's"
+fresh; spec 0
+reply 1 "STATUS: done"
+flow >/dev/null
+check "no model anywhere: none passed to the task" bash -c '! grep -q -- "--model" <(grep "^run" "$1")' _ "$S/ctl.calls"
+fresh; spec 0; mkdir -p "$SANDBOX/m"; printf 'model = "claude-opus-5-5"\n' | cat - "$SANDBOX/spec.toml" > "$SANDBOX/m/spec.toml"
+python3 "$APP/bin/sj-job.py" spec "$SANDBOX/m/spec.toml" > "$SANDBOX/spec.json"
+reply 1 "STATUS: done"
+flow >/dev/null
+assert_contains "the job's model reaches the task agent" "$(grep '^run' "$S/ctl.calls")" "--model claude-opus-5-5"
+fresh; printf 'model = "claude-haiku-5-5"\n' >> "$SANDBOX/m/spec.toml"
+python3 "$APP/bin/sj-job.py" spec "$SANDBOX/m/spec.toml" > "$SANDBOX/spec.json"
+reply 1 "STATUS: done"
+flow >/dev/null
+assert_contains "the task step's own model wins" "$(grep '^run' "$S/ctl.calls")" "--model claude-haiku-5-5"
+
 section "a permission prompt, a block, a timeout"
 fresh; spec 0; echo 3 > "$S/rc/1"
 assert_eq "permission prompt: escalated" 10 "$(flow)"
