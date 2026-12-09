@@ -574,7 +574,8 @@ usage: sj ctl ls                                  this machine's live agents: id
                                                   --since, only a reply written from epoch T on. Exit 3:
                                                   it waits at a permission prompt; 4: still working
        sj ctl interrupt <sid>                     its stop key (hc keeper)
-       sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] [--porcelain] -- <prompt>
+       sj ctl run [--cwd DIR] [--model M] [--settings FILE] [--permission-mode MODE] [--worktree]
+                  [--wait S] [--keep] [--porcelain] -- <prompt>
                                                   a new kept Claude session starting on <prompt>: a task
                                                   agent, stopped (screen saved, published) once its turn
                                                   ended and it sat idle 30 min, or its starter is gone.
@@ -582,6 +583,8 @@ usage: sj ctl ls                                  this machine's live agents: id
                                                   with it when nothing in it is unsaved. --wait: until its
                                                   turn ends, then its last reply, and it is stopped.
                                                   --keep: no task, kept like any other agent.
+                                                  --settings, --permission-mode: a settings profile, and
+                                                  what happens to the rest (dontAsk: denied, not asked)
                                                   --porcelain: prints <kept-in> <sid> <folder>, tab-separated
        sj ctl claim <branch> [--cwd DIR] [--for SID]
                                                   before a push: 0 when the branch is free or this task's
@@ -725,15 +728,20 @@ cmd_ctl() {
   esac
 }
 
-# ctl_run [--cwd DIR] [--model M] [--worktree] [--wait S] [--keep] -- <prompt> — start a kept Claude session. A
+# ctl_run [--cwd DIR] [--model M] [--settings FILE] [--permission-mode MODE] [--worktree] [--wait S] [--keep] -- <prompt> — start a kept Claude session. A
 # task agent unless --keep: <run>/tasks/<group> (sj_task_file in bin/lib.sh) says who started it and
 # what it owns, and bin/sj-reap.sh stops it once done. Started from inside hc, it is the caller's child.
 ctl_run() {
-  local cwd="$PWD" model="" wt=0 wait="" keep=0 porcelain=0 name repo base branch dir sid="" t i st reply
+  local cwd="$PWD" model="" settings="" pmode="" wt=0 wait="" keep=0 porcelain=0 name repo base branch dir sid="" t i st reply
   while [ $# -gt 0 ]; do
     case "$1" in
       --cwd) cwd="${2:-}"; shift 2 ;;
       --model) model="${2:-}"; [ -n "$model" ] || { say "--model takes a model name"; return 2; }; shift 2 ;;
+      --settings) settings="${2:-}"; [ -f "$settings" ] || { say "--settings: no file '$settings'"; return 2; }; shift 2 ;;
+      --permission-mode) pmode="${2:-}"
+        case "$pmode" in dontAsk|acceptEdits|plan|manual) ;;
+          *) say "--permission-mode: dontAsk, acceptEdits, plan or manual (never bypassPermissions or auto)"; return 2 ;; esac
+        shift 2 ;;
       --worktree) wt=1; shift ;;
       --wait) wait="${2:-}"; case "$wait" in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
       --keep) keep=1; shift ;;
@@ -757,6 +765,8 @@ ctl_run() {
   fi
   local parent=() idarg=() modelarg=()
   [ -n "$model" ] && modelarg=(--model "$model")
+  [ -n "$settings" ] && modelarg+=(--settings "$(cd "$(dirname "$settings")" && pwd)/$(basename "$settings")")
+  [ -n "$pmode" ] && modelarg+=(--permission-mode "$pmode")
   [ "$keep" = 0 ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ "$(sj_keeper)" = hc ] && parent=(--parent "$HC_TERMINAL_ID")
   # A task gets its session id up front: the catalogue marks that session, and only it, as a task
   # (sj_log_row: task=<starter>), and --wait needs no lookup. The env reaches the agent through

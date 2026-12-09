@@ -21,7 +21,8 @@ S="$(dirname "$0")"
 printf '%s\n' "$*" >> "$S/ctl.calls"
 case "$1" in
   run)   printf 'sj-claude-repo-task\t11111111-2222-4333-8444-555555555555\t%s\n' "$SANDBOX/repo" ;;
-  reply) n=$(( $(cat "$S/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/n"
+  reply) [ -f "$S/sleep" ] && sleep "$(cat "$S/sleep")"
+         n=$(( $(cat "$S/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/n"
          [ -f "$S/rc/$n" ] && exit "$(cat "$S/rc/$n")"
          [ -f "$S/replies/$n" ] || exit 4
          cat "$S/replies/$n" ;;
@@ -62,7 +63,7 @@ spec() {  # spec <with-review 0|1> [max_rounds]
   [ "$1" = 1 ] && printf '[[steps]]\nrole = "review"\nprompt = "Review this pull request."\nmodel = "claude-sonnet-5-5"\n' >> "$f"
   python3 "$APP/bin/sj-job.py" spec "$f" > "$SANDBOX/spec.json"
 }
-fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide" "$S/claim_rc" "$S/claim_out" "$S/checks" "$S/cn"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
+fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide" "$S/claim_rc" "$S/claim_out" "$S/checks" "$S/cn" "$S/sleep"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
 reply() { printf '%s\n' "$2" > "$S/replies/$1"; }
 flow() { bash "$F" "$SANDBOX/spec.json" "$S/work" >/dev/null 2>&1; echo $?; }
 res() { jq -r ".$1" "$S/work/flow.result"; }
@@ -201,6 +202,62 @@ approved; printf '#!/usr/bin/env bash\n[ "$2" = view ] && { echo feat/row; exit 
 SJ_FLOW_GH="$SANDBOX/gh-down" flow >/dev/null
 assert_contains "checks unreadable: said so, not taken as green" "$(res reason)" "CI unknown"
 unset SJ_FLOW_CI_POLL
+
+section "step fields: skill, profile, max_turns; the job's timeout as the run's budget"
+B="$SANDBOX/b"; mkdir -p "$B"; echo '{"permissions": {"allow": ["Bash(git push:*)"]}}' > "$B/task.json"
+bspec() {  # bspec <job lines> <task lines> [review lines] — $B/spec.toml, compiled to $SANDBOX/spec.json
+  printf 'name = "spec"\nhost = "testhost"\ncwd = "%s"\n%b\n[[steps]]\nrole = "task"\n%b\n' "$SANDBOX/repo" "$1" "$2" > "$B/spec.toml"
+  [ -n "${3:-}" ] && printf '[[steps]]\nrole = "review"\n%b\n' "$3" >> "$B/spec.toml"
+  python3 "$APP/bin/sj-job.py" spec "$B/spec.toml" > "$SANDBOX/spec.json"
+}
+bspec '' 'skill = "readme"\nprompt = "check"'
+assert_eq "a skill is its slash command, the prompt its argument" "/readme check" "$(jq -r '.steps[0].prompt' "$SANDBOX/spec.json")"
+bspec '' 'skill = "/readme"'
+assert_eq "  …a leading / is fine, the prompt optional" "/readme" "$(jq -r '.steps[0].prompt' "$SANDBOX/spec.json")"
+err="$(bspec '' 'model = "m"' 2>&1)"
+assert_contains "neither prompt nor skill: refused" "$err" "'prompt' or 'skill' is required"
+err="$(bspec '' 'prompt = "p"' 'prompt = "r"\nmax_turns = 3' 2>&1)"
+assert_contains "max_turns on a review: refused" "$err" "on the task step only"
+err="$(bspec '' 'prompt = "p"\nmax_turns = 0' 2>&1)"
+assert_contains "max_turns 0: refused" "$err" "whole number of replies"
+err="$(bspec '' 'prompt = "p"\nprofile = "nope.json"' 2>&1)"
+assert_contains "a missing step profile: named" "$err" "step 1: profile 'nope.json' not found"
+bspec 'profile = "task.json"' 'prompt = "p"' 'prompt = "r"'
+assert_eq "the job's profile is each step's default, beside the spec" "$B/task.json $B/task.json" "$(jq -r '[.steps[].profile] | join(" ")' "$SANDBOX/spec.json")"
+
+fresh; bspec 'permission_mode = "acceptEdits"' 'prompt = "p"\nprofile = "task.json"' 'prompt = "r"\nprofile = "task.json"'
+reply 1 "$PR
+STATUS: done"
+echo "VERDICT: approve" > "$S/verdicts/1"
+flow >/dev/null
+assert_contains "a profile: the task agent starts with its settings and the job's mode" "$(grep '^run' "$S/ctl.calls")" "--settings $B/task.json --permission-mode acceptEdits"
+assert_contains "  …the review gets its own" "$(cat "$S/claude.calls")" "--settings $B/task.json"
+fresh; spec 0; reply 1 "STATUS: done"; flow >/dev/null
+check "no profile: neither, as before" bash -c '! grep -qE -- "--settings|--permission-mode" <(grep "^run" "$1")' _ "$S/ctl.calls"
+
+fresh; bspec '' 'prompt = "p"\nmax_turns = 1'
+reply 1 "STATUS: question table or list?"
+echo "ANSWER: a table" > "$S/decide"
+assert_eq "max_turns reached: escalated" 10 "$(flow)"
+assert_contains "  …as a budget hit" "$(res reason)" "budget hit, max_turns = 1 reached"
+check "  …nothing more was sent" bash -c '! grep -q "^send" "$1"' _ "$S/ctl.calls"
+assert_contains "  …the agent stopped, and how to go on" "$(res reason)" "was stopped: sj resume 11111111"
+fresh; bspec '' 'prompt = "p"\nmax_turns = 2'
+reply 1 "STATUS: question table or list?"; reply 2 "STATUS: done"
+echo "ANSWER: a table" > "$S/decide"
+assert_eq "within max_turns: done" 0 "$(flow)"
+
+fresh; bspec 'timeout = "1s"' 'prompt = "p"\ntimeout = "30min"'
+echo 2 > "$S/sleep"; reply 1 "STATUS: question table or list?"
+echo "ANSWER: a table" > "$S/decide"
+assert_eq "over the job's timeout: escalated" 10 "$(flow)"
+assert_contains "  …as a budget hit" "$(res reason)" "budget hit, the run is over its timeout of 1s"
+fresh; bspec 'timeout = "5s"' 'prompt = "p"\ntimeout = "30min"'   # 5 s: starting up must not use it all
+echo 6 > "$S/sleep"; echo 4 > "$S/rc/1"
+flow >/dev/null
+assert_contains "still working at the deadline: a budget hit, not a turn timeout" "$(res reason)" "budget hit"
+assert_contains "  …interrupted before it is stopped" "$(grep -E '^(interrupt|stop)' "$S/ctl.calls" | cut -d' ' -f1 | tr '\n' ' ')" "interrupt stop"
+rm -f "$S/sleep"
 
 section "a permission prompt, a block, a timeout"
 fresh; spec 0; echo 3 > "$S/rc/1"
