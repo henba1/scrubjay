@@ -705,6 +705,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#later" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1118,6 +1129,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Workflows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#later" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1311,6 +1333,41 @@ linger is on, and how the last run went.</p>
 <p><strong>Jobs</strong> in <code>/sjview</code> lists each job with its host, schedule and next run, then its last 30 runs.
 Each run shows its status, duration and reason, the start of its last reply, any denied calls, and
 links to its sessions. The <strong>job</strong> filter limits the map to the sessions a job started.</p>
+<h2 id="workflows">Workflows<a class="headerlink" href="#workflows" title="Permanent link">&para;</a></h2>
+<p>A job with <code>[[steps]]</code> is a workflow: one <code>task</code> step, then at most one <code>review</code> step. <code>bin/sj-flow.sh</code>
+coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job without <code>when</code> runs only by hand.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"readme-intel"</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">host</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"henpi"</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">cwd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/code/intel_platform"</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">coordinator_model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-5-5"</span><span class="w">   </span><span class="c1"># decides the task agent's questions</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">max_rounds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w">                            </span><span class="c1"># review rounds before the person decides</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">escalate</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"publishing a release"</span><span class="p">]</span><span class="w">       </span><span class="c1"># added to the list below</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="k">[[steps]]</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"task"</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">worktree</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"30min"</span><span class="w">                         </span><span class="c1"># per turn</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/readme check"</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="k">[[steps]]</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"review"</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-5-5"</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Review this pull request against the task."</span>
+</code></pre></div>
+<ul>
+<li><strong>Task:</strong> a kept task agent (<code>sj ctl run</code>), so it can be watched and steered. Its prompt ends with the
+  working rules: what it must never do itself, and that every reply ends with <code>STATUS: done</code>,
+  <code>STATUS: question &lt;q&gt;</code> or <code>STATUS: blocked &lt;why&gt;</code>, after the URL of any pull request it made.</li>
+<li><strong>Questions:</strong> a short <code>claude -p</code> answers them, or escalates when the answer touches the list:
+  merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
+  seen outside the repository besides its own pull request.</li>
+<li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> that ends with <code>VERDICT: approve</code> or
+  <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent.</li>
+<li><strong>Escalated:</strong> the run ends with status <code>escalated</code> and the question as its reason, pushed to you
+  like any job result; <code>/sjdoctor</code> lists it. An approved review ends there too: <em>merge #N?</em> A task agent
+  left waiting for you is no longer stopped when idle.</li>
+</ul>
+<p>The record's <code>flow</code> holds every step, reply, decision and verdict.</p>
 <h2 id="later">Later<a class="headerlink" href="#later" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Usage windows.</strong> Plan limits come in rolling 5-hour windows. With <code>when = "next-window"</code>, a
