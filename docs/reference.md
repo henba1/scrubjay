@@ -186,6 +186,7 @@ editing needed:
 | `SCRUBJAY_QUIET_HOURS=22:00-07:00` | no bell and no push in this window, local time; it may wrap midnight ([Quiet hours](day-to-day.md#quiet-hours)) |
 | `SCRUBJAY_CLAUDE_RC=on` | a Claude session kept in tmux gets Remote Control: the Claude app can open and steer it, and a push links to it ([Remote Control for Claude](keep-alive.md#remote-control-for-claude)) |
 | `SCRUBJAY_TURN_PUBLISH=0` | publish only at session end, not after every turn (takes effect at the next `claude-sync.sh`) |
+| `SCRUBJAY_CHECKPOINT_TURNS=10`, `SCRUBJAY_CHECKPOINT_MIN=30` | a checkpoint: the turn that reaches either publishes like the session end. `0` turns one off; both `0`, never |
 | `SCRUBJAY_LOG_NOGIT=1` | append the log line but don't commit/push it |
 | `SCRUBJAY_NORECONCILE=1` | don't sweep for sessions that ended without a clean exit |
 | `SCRUBJAY_JOB_KEEP_DAYS=30` | days a job's runs (records, streams, output, log lines) are kept, here and in a `local` archive; `0` keeps all |
