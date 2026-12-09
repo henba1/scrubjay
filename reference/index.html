@@ -1432,6 +1432,10 @@ editing needed:</p>
 <td>what keeps those agents (<code>bin/keepers/&lt;name&gt;.sh</code>): <code>tmux</code>, or <code>hc</code> (experimental, see <a href="../keep-alive/#experimental-herdr-core-hc-instead-of-tmux">herdr-core</a>)</td>
 </tr>
 <tr>
+<td><code>SCRUBJAY_HC_APP=on</code></td>
+<td>under <code>hc</code>: label each kept agent so the Herdr app shows it (a space per folder); <code>off</code> keeps them out of the app</td>
+</tr>
+<tr>
 <td><code>SCRUBJAY_SSH_HOSTS="&lt;host&gt;=&lt;alias&gt; …"</code></td>
 <td>the SSH alias <code>sj attach</code> / <code>sj resume</code> use to reach a host whose scrubjay name is not itself an alias in <code>~/.ssh/config</code></td>
 </tr>

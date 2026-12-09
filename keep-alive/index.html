@@ -1581,6 +1581,11 @@ hc, and <code>sj attach</code> shows the agent in the pane you are in.</p>
   a copy that still runs in a kept terminal instead of starting a second one.</p>
 </li>
 <li>
+<p><strong>They show in the Herdr app.</strong> The app shows only terminals labelled <code>herdr.space</code>, so each kept agent
+  gets one: a space per folder, named after it, with one tab per agent. Closing an agent's pane, tab or
+  space in the app ends that agent. <code>SCRUBJAY_HC_APP=off</code> leaves them out of the app.</p>
+</li>
+<li>
 <p><strong>tmux shows, hc keeps.</strong> The status bar finds an agent in the pane whose <code>sj attach</code> shows its
   terminal; the <code>sj</code> picker opens a terminal in a tmux window of its name (reusing one that is open),
   or attaches in place outside tmux.</p>
