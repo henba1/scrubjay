@@ -133,7 +133,16 @@ assert_contains "kept, in the background" "$c" "run --bg --keep"
 assert_contains "never its starter's child, no notes typed into one" "$c" "--no-parent --no-notify"
 assert_contains "named, in this folder" "$c" "--name sj-claude-proj --cwd $SANDBOX/proj"
 assert_contains "labelled with harness and host" "$c" "--label sj.harness=claude --label sj.host="
+assert_contains "and with a Herdr app space for its folder" "$c" "--label herdr.space=$(sjk_hc_space "$PWD")"
+case "$(sjk_hc_space "/a/b/my proj")" in sj-my_proj-[0-9]*) _ok "the space id: sj-<folder>-<cksum>, no slash" ;; *) _no "the space id" "$(sjk_hc_space "/a/b/my proj")" ;; esac
+ln -s "$SANDBOX/proj" "$SANDBOX/link"
+assert_eq "a folder and a symlink to it: one space" "$(sjk_hc_space "$SANDBOX/proj")" "$(sjk_hc_space "$SANDBOX/link")"
+[ "$(sjk_hc_space /x/proj)" != "$(sjk_hc_space /y/proj)" ] && _ok "two folders of one name: two spaces" || _no "two folders of one name: two spaces" same
 assert_contains "the program after --" "$c" "-- agent --x"
+: > "$SANDBOX/hc.calls"
+SCRUBJAY_HC_APP=off HC_STUB_NORUN=1 sjk_start sj-claude-proj-off 0 claude -- agent
+case "$(calls | grep '^run')" in *herdr.space*) _no "SCRUBJAY_HC_APP=off: no app space" "labelled" ;; *) _ok "SCRUBJAY_HC_APP=off: no app space" ;; esac
+rm -f "$SANDBOX/hc/t2.json"
 assert_eq "not attached" "" "$(cat "$SANDBOX/hc.viewer" 2>/dev/null)"
 HC_STUB_NORUN=1 sjk_start sj-claude-proj-2 1 claude -- agent
 assert_contains "attach 1: on this terminal, marked while it lasts" "$(cat "$SANDBOX/hc.viewer")" "$(sj_host)."
