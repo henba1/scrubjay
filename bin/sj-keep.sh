@@ -6,10 +6,12 @@
 # the SSH connection detaches it instead of hanging it up mid-turn.
 #
 #   usage: sj-keep.sh [--as <harness>] [--force] [--no-offer] [--explain] -- <cmd> [args…]
-#          sj-keep.sh --detach [--as <harness>] -- <cmd> [args…]
+#          sj-keep.sh --detach [--as <harness>] [--parent <terminal>] -- <cmd> [args…]
 #                                          start it in a new detached sj-* session, even from inside
 #                                          tmux, and print the session's name (the picker's popup
-#                                          then switches to it); SCRUBJAY_KEEP is not asked
+#                                          then switches to it); SCRUBJAY_KEEP is not asked. With
+#                                          --parent (hc keeper), a child of that terminal that
+#                                          outlives it: Herdr shows it under the parent's tab
 #          sj-keep.sh ls                   the sj-* sessions on this machine, and how to reattach
 #
 # bin/sj-shell.sh routes the interactive `claude`, `opencode` and `codex` commands through here;
@@ -173,7 +175,7 @@ if [ "${1:-}" = ls ]; then
   exit 0
 fi
 
-as="" force=0 explain=0 offer=1 detach=0
+as="" force=0 explain=0 offer=1 detach=0 SJK_PARENT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --as)      as="${2:-}"; shift 2 ;;
@@ -181,6 +183,9 @@ while [ $# -gt 0 ]; do
     --no-offer) offer=0; shift ;;
     --explain) explain=1; shift ;;
     --detach)  detach=1; shift ;;
+    --parent)  # read by the sourced keeper's sjk_start; deliberately not exported
+               # shellcheck disable=SC2034
+               SJK_PARENT="${2:-}"; shift 2 ;;
     --)        shift; break ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$SELF"; exit 0 ;;
     *)         echo "sj-keep: unknown flag '$1' (the command goes after --)" >&2; exit 2 ;;

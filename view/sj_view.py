@@ -308,6 +308,8 @@ def _node(sid: str, rows: list[dict], arch: Archive, mv: dict | None = None) -> 
         "rows": len(rows), "archived": bool(arch.readable(sid8)),
         # A scheduled run (bin/sj-job.sh): which job, which run of it, and what started it.
         "job": last.get("job", ""), "run": last.get("run", ""), "trigger": last.get("trigger", ""),
+        # A task agent (sj ctl run): the session that started it, or "person" when a human did.
+        "task": last.get("task", ""),
     }
 
 
@@ -597,6 +599,11 @@ def graph(st: "State") -> dict:
         rs.sort(key=lambda n: n["date"] + n["time"])
         edges += [{"from": a["sid"], "to": b["sid"], "kind": "run", "label": f"{b['job']} · run"}
                   for a, b in zip(rs, rs[1:])]
+    # A task agent hangs off the session that started it.
+    for n in nodes:
+        src = n["task"] if n["task"] in known else by8.get(sj._handle(n["task"]), "") if n["task"] not in ("", "person") else ""
+        if src and src != n["sid"]:
+            edges.append({"from": src, "to": n["sid"], "kind": "spawn", "label": "task"})
     # A session that named another on purpose. Lineage already says more, so it wins for a pair.
     kin = {frozenset((e["from"], e["to"])) for e in edges}
     for n in nodes:
