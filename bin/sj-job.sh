@@ -96,6 +96,41 @@ ship() {  # ship <file> <relpath>
     . "$impl" && transport_ship "$1" "$2" ) >/dev/null 2>&1
 }
 
+# ---- the job log: one line per run in <runs>/jobs.log, each run's own output in <rid>.log ----
+# Both ride beside the records, to <archive>/<host>/jobs/. Runs older than SCRUBJAY_JOB_KEEP_DAYS
+# (30; 0 = keep all) leave both places: here at every run, and in the archive where it is a
+# directory on this machine (the local backend). A receiver over the network keeps what it was sent.
+KEEP_DAYS="${SCRUBJAY_JOB_KEEP_DAYS:-30}"
+joblog_write() {  # joblog_write <record> <work> <run-log>
+  local f
+  { jq -r '"# \(.job) · \(.run) · \(.status) · \(.trigger) · \(.start) → \(.end)"' "$1" 2>/dev/null
+    for f in pre.log stderr.log on_failure.stderr.log; do
+      [ -s "$2/$f" ] && { printf '\n== %s\n' "$f"; tail -c 200000 "$2/$f"; }
+    done; } > "$3"
+  jq -r 'def secs: (sub("Z$"; "") + "Z") | fromdateiso8601? // 0;
+    [(.end | secs | localtime | strftime("%Y-%m-%d %H:%M")), .job, .run, .status,
+     (((.end | secs) - (.start | secs)) | "\(. / 60 | floor)m\(. % 60)s"), .reason, "session " + .session[:8]]
+    | map(select(. != null and . != "")) | join(" · ")' "$1" >> "$(sj_runs_dir)/jobs.log" 2>/dev/null
+}
+joblog_prune() {  # joblog_prune <job> — runs and log lines older than KEEP_DAYS
+  [ "$KEEP_DAYS" -gt 0 ] 2>/dev/null || return 0
+  local cut cutd d e b log
+  cut="$(python3 -c 'import sys, time; print(time.strftime("%Y%m%d", time.localtime(time.time() - 86400 * int(sys.argv[1]))))' "$KEEP_DAYS" 2>/dev/null)" || return 0
+  cutd="${cut:0:4}-${cut:4:2}-${cut:6:2}"
+  for d in "$(sj_runs_dir)/$1" \
+           "${SCRUBJAY_LOCAL_CHATS:+$( [ "${SCRUBJAY_TRANSCRIPT_BACKEND:-git}" = local ] && printf '%s/%s/jobs/%s' "$SCRUBJAY_LOCAL_CHATS" "$here" "$1")}"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    for e in "$d"/[0-9]*; do
+      [ -e "$e" ] || continue; b="${e##*/}"
+      case "${b:0:8}" in *[!0-9]*) continue ;; esac   # a run's files start with its date
+      [ "${b:0:8}" -lt "$cut" ] && rm -rf -- "$e"
+    done
+  done
+  log="$(sj_runs_dir)/jobs.log"
+  [ -f "$log" ] && awk -v c="$cutd" 'substr($0, 1, 10) >= c' "$log" > "$log.$$" && mv -f "$log.$$" "$log"
+  return 0
+}
+
 # ---- on_failure: a fresh session, told where the failed run's evidence is; its outcome joins the record
 run_on_failure() {  # run_on_failure <spec> <record> <work> <cwd> <out-stream> <failed-stream> <env…>
   local s="$1" rec="$2" work="$3" cwd="$4" out="$5" failed="$6"; shift 6
@@ -260,8 +295,12 @@ cmd_run() {
     run_on_failure "$s" "$rec" "$work" "$cwd" "$dir/$rid.on_failure.stream" "$stream" "${env[@]}"
     [ -s "$dir/$rid.on_failure.stream" ] && ship "$dir/$rid.on_failure.stream" "$here/jobs/$n/$rid.on_failure.stream"
   fi
+  joblog_write "$rec" "$work" "$dir/$rid.log"
+  joblog_prune "$n"
   ship "$rec" "$here/jobs/$n/$rid.run"
   [ -s "$stream" ] && ship "$stream" "$here/jobs/$n/$rid.stream"
+  ship "$dir/$rid.log" "$here/jobs/$n/$rid.log"
+  ship "$(sj_runs_dir)/jobs.log" "$here/jobs/jobs.log"
 
   local nfy; nfy="$(notify_cmd "$s")"
   if [ -n "$nfy" ]; then
