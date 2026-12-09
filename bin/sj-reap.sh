@@ -28,6 +28,11 @@
 #   idle        detached and quiet for SCRUBJAY_REAP_AFTER; warned about at SCRUBJAY_REAP_WARN.
 #   pressure    RAM available under SCRUBJAY_REAP_MEM_MIN % or swap over SCRUBJAY_REAP_SWAP_MAX % used:
 #               idle ones go at the warning age, oldest first, until the pressure is gone.
+#   task        a task agent (`sj ctl run`, <run>/tasks/<group>) whose turn has ended: after
+#               SCRUBJAY_TASK_AFTER of quiet (default 30 min), or at once when the session that started
+#               it is gone. A turn its starter did not send (hc's turn count beyond the prompts sj ctl
+#               sent) means a person took it over: it stops being a task and is left alone.
+#               Stopping a task removes its worktree too, when nothing in it is unsaved.
 #
 # Reaping one, in order: (1) the tmux pane's screen and scrollback, an unsent draft included, saved as
 # <sid>/reaped-<time>.txt beside the transcript, which the relay carries with the session; (2) the
@@ -58,11 +63,13 @@ MEM_MIN="${SCRUBJAY_REAP_MEM_MIN:-15}"
 SWAP_MAX="${SCRUBJAY_REAP_SWAP_MAX:-70}"
 TERM_WAIT="${SCRUBJAY_REAP_TERM_WAIT:-30}"
 EMPTY_AFTER="${SCRUBJAY_REAP_EMPTY_AFTER:-3600}"
+TASK_AFTER="${SCRUBJAY_TASK_AFTER:-1800}"
 MEMINFO="${SJ_REAP_MEMINFO:-/proc/meminfo}"
 CRONTAB="${SJ_REAP_CRONTAB:-crontab}"
 TASKS_ROOT="${SJ_REAP_TASKS_ROOT:-${TMPDIR:-/tmp}/claude-$(id -u)}"
 RUN="$(sj_progress_dir)"
 LOG="$RUN/reap.log"
+REAP_TIDY=""
 MARK="# scrubjay sj-reap"
 NOW="$(date +%s)"
 TAB="$(printf '\t')"
@@ -152,7 +159,7 @@ rows() {
 
 # judge <rows> — the rows with three columns appended: <idle> <verdict reap|warn|keep> <reason>, oldest first
 judge() {
-  local all="$1" sid pid state last session pane attached cwd t reg idle keeper verdict reason dupes
+  local all="$1" sid pid state last session pane attached cwd t reg idle keeper verdict reason dupes task
   while IFS="$TAB" read -r sid pid state last session pane attached cwd t reg; do
     [ -n "$sid" ] || continue
     idle=$((NOW - last)); verdict=keep; reason=""
@@ -182,6 +189,8 @@ judge() {
         idle=$((NOW - reg))
         if [ "$idle" -ge "$DUP_AFTER" ]; then verdict=reap; reason="duplicate of pid $keeper, quiet $(age "$idle")"
         else reason="duplicate of pid $keeper, quiet $(age "$idle")"; fi
+      elif task="$(task_verdict "$session" "$pane" "$idle" "$all")"; then
+        verdict="${task%%$TAB*}"; reason="${task#*$TAB}"
       elif [ "$idle" -ge "$AFTER" ]; then verdict=reap; reason="idle $(age "$idle")"
       elif [ "$idle" -ge "$WARN" ];  then verdict=warn; reason="idle $(age "$idle"), reaped at $(age "$AFTER")"
       else reason="idle $(age "$idle")"
@@ -189,6 +198,50 @@ judge() {
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$sid" "$pid" "$state" "$last" "$session" "$pane" "$attached" "$cwd" "$t" "$reg" "$idle" "$verdict" "$reason"
   done <<<"$all" | sort -t "$TAB" -k11,11nr
+}
+
+# task_turns <place> — how many turns the agent has had, where the keeper counts them (hc); else empty
+task_turns() { [ "$(sj_keeper)" = hc ] && sjk_hc_get "$1" | jq -r '.turn // empty' 2>/dev/null; }
+
+# task_verdict <group> <place> <idle> <rows> — "<reap|keep>\t<reason>" for an idle task agent; 1 when
+# <group> is no task (any more): the other rules apply
+task_verdict() {
+  local g="$1" place="$2" idle="$3" rows="$4" parent sent turns
+  sj_task_get "$g" started >/dev/null || return 1
+  sent="$(sj_task_get "$g" sent)"; turns="$(task_turns "$place")"
+  if [ -n "$turns" ] && [ "$turns" -gt $(( ${sent:-0} + 1 )) ] 2>/dev/null; then
+    mv -f "$(sj_task_file "$g")" "$(sj_task_file "$g").adopted" 2>/dev/null
+    log "task $g: $turns turns, $((${sent:-0} + 1)) from its starter: a person took it over, kept as any agent"
+    return 1
+  fi
+  parent="$(sj_task_get "$g" parent)"
+  if [ -n "$parent" ] && ! awk -F '\t' -v s="$parent" '$1 == s {f = 1} END {exit !f}' <<<"$rows"; then
+    printf 'reap\ttask done, its starter %s is gone' "${parent:0:8}"; return 0
+  fi
+  if [ "$idle" -ge "$TASK_AFTER" ]; then printf 'reap\ttask done, idle %s' "$(age "$idle")"
+  else printf 'keep\ttask done %s ago, stopped at %s' "$(age "$idle")" "$(age "$TASK_AFTER")"; fi
+}
+
+# task_cleanup <group> — after a task agent stopped: its worktree and branch go when nothing in them is
+# unsaved (no uncommitted change; no commit beyond its base unless pushed), else they stay and the log
+# says where. Prints what it did.
+task_cleanup() {
+  local g="$1" wt repo base branch ahead
+  sj_task_get "$g" started >/dev/null || return 0
+  wt="$(sj_task_get "$g" worktree)"; repo="$(sj_task_get "$g" repo)"
+  base="$(sj_task_get "$g" base)"; branch="$(sj_task_get "$g" branch)"
+  rm -f "$(sj_task_file "$g")"
+  [ -n "$wt" ] && [ -d "$wt" ] || return 0
+  if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
+    echo "worktree kept, uncommitted changes: $wt"; return 0
+  fi
+  ahead="$(git -C "$wt" rev-list --count "$base..HEAD" 2>/dev/null || echo 1)"
+  if [ "$ahead" != 0 ] && [ "$(git -C "$wt" rev-list --count '@{u}..HEAD' 2>/dev/null || echo x)" != 0 ]; then
+    echo "worktree kept, $ahead unpushed commit(s) on $branch: $wt"; return 0
+  fi
+  git -C "$repo" worktree remove "$wt" 2>/dev/null || { echo "worktree kept, git could not remove it: $wt"; return 0; }
+  [ "$ahead" = 0 ] && git -C "$repo" branch -q -D "$branch" 2>/dev/null
+  echo "worktree removed: $wt"
 }
 
 log() { mkdir -p "$RUN" 2>/dev/null; printf '%s %s\n' "$(sj_epoch_stamp "$NOW")" "$1" >> "$LOG"; }
@@ -230,8 +283,10 @@ reap() {  # reap <sid> <pid> <session> <pane> <cwd> <transcript> <reason> <idle>
   for _ in $(seq 1 "$TERM_WAIT"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null
   sjk_close "$pane"
+  # (3b) a task agent's worktree
+  local tidy; tidy="$(task_cleanup "$session")"; REAP_TIDY="$tidy"
   # (4) say so, with the way back
-  tell "reaped $sid pid $pid ($session, $reason) — resume: cd $cwd && claude --resume $sid${cap:+ — screen: $cap}"
+  tell "reaped $sid pid $pid ($session, $reason) — resume: cd $cwd && claude --resume $sid${cap:+ — screen: $cap}${tidy:+ — $tidy}"
 }
 
 # empties — TSV <place> <group> <idle> <exit line>: detached places whose agent already exited, oldest first
@@ -282,6 +337,17 @@ run() {  # run [--dry-run]
         else warn_once "$sid" "$pid" "stray $sid pid $pid ($session, $reason) — attach: $(sjk_attach_hint "$session")"; fi ;;
     esac
   done <<<"$all"
+  # task agents that ended another way (closed in Herdr, crashed): their record and worktree
+  local f g tidy
+  for f in "$(sj_progress_dir)"/tasks/*; do
+    [ -f "$f" ] || continue
+    g="$(basename "$f")"; case "$g" in *.adopted) continue ;; esac
+    awk -F '\t' -v g="$g" '$5 == g {f = 1} END {exit !f}' <<<"$all" && continue
+    sjk_has "$g" 2>/dev/null && continue
+    [ $((NOW - $(sj_task_get "$g" started || echo "$NOW"))) -ge 300 ] || continue   # not one still starting
+    if [ "$dry" = 1 ] || [ "$MODE" = warn ]; then echo "would tidy ended task $g"
+    else tidy="$(task_cleanup "$g")"; log "task $g ended without a reap${tidy:+ — $tidy}"; fi
+  done
   local epane esession eidle eline
   while IFS="$TAB" read -r epane esession eidle eline; do
     [ -n "$epane" ] && [ "$eidle" -ge "$EMPTY_AFTER" ] || continue
@@ -335,7 +401,7 @@ stop_cmd() {
       echo "sj stop: ${sid:0:8} has someone attached ($session): not stopped" >&2; return 1
     fi
     if reap "$sid" "$pid" "$session" "$pane" "$cwd" "$t" "$why" "$((NOW - ${last:-$NOW}))"; then
-      echo "sj stop: stopped ${sid:0:8} ($session) — resume: cd $cwd && claude --resume $sid"; return 0
+      echo "sj stop: stopped ${sid:0:8} ($session) — resume: cd $cwd && claude --resume $sid${REAP_TIDY:+ — $REAP_TIDY}"; return 0
     fi
     echo "sj stop: ${sid:0:8} is working or was just attached: not stopped (sj ctl wait ${sid:0:8}, then again)" >&2
     return 1

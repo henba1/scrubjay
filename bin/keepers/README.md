@@ -37,7 +37,7 @@ Every keeper defines:
 | `sjk_inside` | 0 when this terminal already is one of the keeper's places |
 | `sjk_groups` | TSV `<created epoch> <group> <attached 0|1> <cwd>`, the live `sj-*` groups |
 | `sjk_group_name <name>` | the name made acceptable to the keeper |
-| `sjk_start <group> <attach 0|1> <harness> -- <argv…>` | run argv in a new group in this folder; with `1`, on this terminal until the person detaches |
+| `sjk_start <group> <attach 0|1> <harness> -- <argv…>` | run argv in a new group in this folder; with `1`, on this terminal until the person detaches. `SJK_PARENT` (a shell variable `sj-keep.sh --parent` sets): a place to start it under, outliving it, where the keeper has such a thing (hc) |
 | `sjk_detach_keys` | how a person detaches, in words |
 | `sjk_send <place> <text> [wait-s]` | type a prompt and Enter, only into an idle agent; with a wait, until the turn it started ends. 0 sent, 9 refused, 3 not with this keeper |
 | `sjk_wait <place> <seconds>` | until it stops working (JSON state on stdout); 3 not with this keeper |

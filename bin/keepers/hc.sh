@@ -132,10 +132,14 @@ sjk_group_name() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9
 
 # sjk_start <group> <attach 0|1> <harness> -- <argv…> — run argv in a new kept terminal of that name,
 # in this folder; with attach 1, put this terminal on it until the person detaches. Never a child of
-# the terminal it was started from (hc would end it with its parent), and no notes typed into one.
+# the terminal it was started from (hc would end it with its parent) unless SJK_PARENT names one, and
+# then one that outlives it. No notes typed into either.
 sjk_start() {
-  local g="$1" attach="$2" h="$3"; shift 3; [ "${1:-}" = -- ] && shift
-  sj_hc run --bg --keep --no-parent --no-notify --name "$g" --cwd "$PWD" \
+  local g="$1" attach="$2" h="$3" parent=(--no-parent); shift 3; [ "${1:-}" = -- ] && shift
+  # A task agent (sj ctl run, from inside hc): the caller's child, so Herdr shows it under the
+  # caller's tab, and --outlive-parent so it is never ended with it.
+  [ -n "${SJK_PARENT:-}" ] && parent=(--parent "$SJK_PARENT" --outlive-parent)
+  sj_hc run --bg --keep "${parent[@]}" --no-notify --name "$g" --cwd "$PWD" \
     --label "sj.harness=$h" --label "sj.host=$(sj_host)" -- "$@" >/dev/null 2>&1 || return 1
   [ "$attach" = 1 ] || return 0
   sjk_view "$g"

@@ -655,6 +655,12 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
     jtrig="$(printf '%s' "$last" | grep -o ' | trigger=[^ |]*' | tail -n 1)"; jtrig="${jtrig#* | trigger=}"
   fi
   case "$job$jrun$jtrig" in *[!0-9A-Za-z_.-]*) job="" jrun="" jtrig="" ;; esac
+  # A task agent (`sj ctl run` launches it with --session-id and sets SCRUBJAY_TASK_SESSION/_PARENT):
+  # task=<the starting session's id>, or task=person when a human ran sj ctl run. Same rule as a job.
+  local task=""
+  if [ -n "${SCRUBJAY_TASK_SESSION:-}" ] && [ "$SCRUBJAY_TASK_SESSION" = "$sid" ]; then task="${SCRUBJAY_TASK_PARENT:-person}"
+  else task="$(printf '%s' "$last" | grep -o ' | task=[^ |]*' | tail -n 1)"; task="${task#* | task=}"; fi
+  case "$task" in *[!0-9A-Za-z_.-]*) task="" ;; esac
   [ -z "$topic" ] && [ -n "$job" ] && topic="$job · ${ts%% *}"
   # Else, on a refresh, a small model's title — billed only for prompts it has not titled yet.
   local prompts n
@@ -715,7 +721,7 @@ sj_log_row() {  # sj_log_row <log> <sid> <cwd> <transcript> <harness> <host> <ts
   # for a later pass — the readers already tolerate trailing fields they don't know.
   line="$(printf '%s | %s | %s | "%s" | session=%s | harness=%s | model=%s | turns=%s | size=%s%s' \
     "$ts" "$host" "$cwd" "$topic" "$sid" "$harness" "$model" "$turns" "$size$aimark$essence" \
-    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${job:+ | job=$job | run=$jrun | trigger=$jtrig}${summary:+ | summary=$summary}")"
+    "${fork:+ | forked_from=$fork}${from:+ | resumed_from=$from}${job:+ | job=$job | run=$jrun | trigger=$jtrig}${task:+ | task=$task}${summary:+ | summary=$summary}")"
   [ "$line" = "$last" ] && return 1        # nothing moved: nothing to push either
   printf '%s\n' "$line" >> "$log"
   [ -n "$mark" ] && sj_resume_done "$sid" "$harness" "$cwd"
@@ -803,6 +809,22 @@ sj_keeper_place_of() {
     p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"
   done
   return 1
+}
+
+# Task agents: what `sj ctl run` starts, unless --keep. One file per kept session, <run>/tasks/<group>,
+# of key=value lines: parent (the starting session's id), worktree, repo, base, branch (with
+# --worktree), sent (prompts the parent sent after the first), started. bin/sj-reap.sh stops a task
+# agent once its turn has ended and it sat idle, or its parent is gone, and then removes a clean worktree.
+sj_task_file() { printf '%s/tasks/%s' "$(sj_progress_dir)" "$1"; }
+sj_task_get() {  # sj_task_get <group> <key> — its value, empty when none; 1 when <group> is no task
+  local f; f="$(sj_task_file "$1")"
+  [ -f "$f" ] || return 1
+  sed -n "s/^$2=//p" "$f" | tail -n 1
+}
+sj_task_set() {  # sj_task_set <group> <key> <value> — the last line of a key wins
+  local f; f="$(sj_task_file "$1")"
+  mkdir -p "$(dirname "$f")" 2>/dev/null || return 1
+  printf '%s=%s\n' "$2" "$3" >> "$f"
 }
 
 # Hand-off marks: sj-resume.sh leaves one when it stages a session here, and the first catalogue row

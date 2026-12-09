@@ -571,7 +571,14 @@ usage: sj ctl ls                                  this machine's live agents: id
        sj ctl send <sid> [--wait S] -- <text>     a prompt, only while it is idle (hc keeper); with
                                                   --wait, until the turn it started ends
        sj ctl interrupt <sid>                     its stop key (hc keeper)
-       sj ctl run [--cwd DIR] -- <prompt>         a new kept Claude session there, starting on <prompt>
+       sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>
+                                                  a new kept Claude session starting on <prompt>: a task
+                                                  agent, stopped (screen saved, published) once its turn
+                                                  ended and it sat idle 30 min, or its starter is gone.
+                                                  --worktree: in a new git worktree of DIR's repo, removed
+                                                  with it when nothing in it is unsaved. --wait: until its
+                                                  turn ends, then its last reply, and it is stopped.
+                                                  --keep: no task, kept like any other agent
        sj ctl stop <sid>                          = sj stop: screen saved, published, stopped
 Not offered, on purpose: answering a permission prompt, changing an agent's mode, sending to itself.
 EOF
@@ -643,6 +650,8 @@ cmd_ctl() {
       IFS="$TAB" read -r sid place state <<<"$t"
       ctl_self "$sid" && { say "that is this agent: a session does not send to itself"; return 2; }
       sjk_send "$place" "$*" ${wait:+"$wait"}; rc=$?
+      # a task agent counts its starter's prompts: a turn beyond them is a human's (bin/sj-reap.sh)
+      [ "$rc" = 0 ] && sj_task_get "$place" sent >/dev/null && sj_task_set "$place" sent "$(( $(sj_task_get "$place" sent) + 1 ))"
       [ "$rc" = 9 ] && say "${sid:0:8} is $state, not idle at its prompt: not sent (sj ctl wait ${sid:0:8}, then again)"
       return "$rc" ;;
     interrupt)
@@ -650,19 +659,99 @@ cmd_ctl() {
       IFS="$TAB" read -r sid place state <<<"$t"
       ctl_self "$sid" && { say "that is this agent"; return 2; }
       sjk_interrupt "$place" ;;
-    run)
-      [ "${1:-}" = --cwd ] && { cwd="${2:-}"; shift 2; }
-      [ "${1:-}" = -- ] && shift
-      [ -n "${*}" ] || { say "nothing to run: sj ctl run [--cwd DIR] -- <prompt>"; return 2; }
-      [ -d "$cwd" ] || { say "no folder $cwd"; return 1; }
-      local name
-      name="$(cd "$cwd" && bash "$APP/bin/sj-keep.sh" --detach --as claude -- "$CLAUDE_BIN" "$*" | tail -n 1)" || return 1
-      [ -n "$name" ] || { say "could not start a kept session in $cwd"; return 1; }
-      echo "started $name in $(sj_pretty_path "$cwd"); its session id comes with its first hook: sj ctl ls" ;;
+    run) ctl_run "$@" ;;
     stop) cmd_stop "$@" ;;
     help|-h|--help) ctl_usage ;;
     *) ctl_usage >&2; return 2 ;;
   esac
+}
+
+# ctl_run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt> — start a kept Claude session. A
+# task agent unless --keep: <run>/tasks/<group> (sj_task_file in bin/lib.sh) says who started it and
+# what it owns, and bin/sj-reap.sh stops it once done. Started from inside hc, it is the caller's child.
+ctl_run() {
+  local cwd="$PWD" wt=0 wait="" keep=0 name repo base branch dir sid="" t i st reply
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --cwd) cwd="${2:-}"; shift 2 ;;
+      --worktree) wt=1; shift ;;
+      --wait) wait="${2:-}"; case "$wait" in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
+      --keep) keep=1; shift ;;
+      --) shift; break ;;
+      -*) say "sj ctl run: unknown flag '$1' (the prompt goes after --)"; ctl_usage >&2; return 2 ;;
+      *) break ;;
+    esac
+  done
+  [ -n "${*}" ] || { say "nothing to run: sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>"; return 2; }
+  [ -d "$cwd" ] || { say "no folder $cwd"; return 1; }
+  [ "$wt" = 1 ] && [ "$keep" = 1 ] && { say "--worktree belongs to a task: not with --keep"; return 2; }
+  if [ "$wt" = 1 ]; then
+    repo="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || { say "--worktree: $cwd is not in a git repository"; return 1; }
+    sj_timeout 30 git -C "$repo" fetch -q origin 2>/dev/null
+    base="$(git -C "$repo" rev-parse -q --verify origin/HEAD 2>/dev/null || git -C "$repo" rev-parse -q --verify origin/main 2>/dev/null || git -C "$repo" rev-parse HEAD)"
+    i="$(date +%Y%m%d-%H%M%S)"
+    branch="sj/task-$i"; dir="$(dirname "$repo")/$(basename "$repo")-task-$i"
+    git -C "$repo" worktree add -q -b "$branch" "$dir" "$base" 2>/dev/null || { say "--worktree: git could not add $dir"; return 1; }
+    cwd="$dir"
+  fi
+  local parent=() idarg=()
+  [ "$keep" = 0 ] && [ -n "${HC_TERMINAL_ID:-}" ] && [ "$(sj_keeper)" = hc ] && parent=(--parent "$HC_TERMINAL_ID")
+  # A task gets its session id up front: the catalogue marks that session, and only it, as a task
+  # (sj_log_row: task=<starter>), and --wait needs no lookup. The env reaches the agent through
+  # sj-keep's environment file; a task the task starts sets its own.
+  sid=""
+  if [ "$keep" = 0 ] && sid="$(python3 -c 'import uuid; print(uuid.uuid4())' 2>/dev/null)" && [ -n "$sid" ]; then
+    idarg=(--session-id "$sid")
+    export SCRUBJAY_TASK_SESSION="$sid" SCRUBJAY_TASK_PARENT="${CLAUDE_CODE_SESSION_ID:-${SCRUBJAY_SESSION_ID:-person}}"
+  fi
+  name="$(cd "$cwd" && bash "$APP/bin/sj-keep.sh" --detach "${parent[@]+"${parent[@]}"}" --as claude -- "$CLAUDE_BIN" "${idarg[@]+"${idarg[@]}"}" "$*" | tail -n 1)" || name=""
+  if [ -z "$name" ]; then
+    say "could not start a kept session in $cwd"
+    [ "$wt" = 1 ] && git -C "$repo" worktree remove "$dir" 2>/dev/null && git -C "$repo" branch -q -D "$branch" 2>/dev/null
+    return 1
+  fi
+  if [ "$keep" = 0 ]; then
+    rm -f "$(sj_task_file "$name")"
+    sj_task_set "$name" started "$(date +%s)"
+    sj_task_set "$name" parent "${CLAUDE_CODE_SESSION_ID:-${SCRUBJAY_SESSION_ID:-}}"
+    sj_task_set "$name" sent 0
+    [ -n "$sid" ] && sj_task_set "$name" sid "$sid"
+    if [ "$wt" = 1 ]; then
+      sj_task_set "$name" worktree "$dir"; sj_task_set "$name" repo "$repo"
+      sj_task_set "$name" base "$base"; sj_task_set "$name" branch "$branch"
+    fi
+  fi
+  echo "started $name in $(sj_pretty_path "$cwd")${parent[*]:+, under this terminal in Herdr}$([ "$keep" = 0 ] && printf ', a task agent')"
+  [ -n "$wait" ] || { echo "its session id comes with its first hook: sj ctl ls"; return 0; }
+  # --wait: its id (known when python3 gave one), then its turn, then its last reply, then it is stopped
+  [ -n "$sid" ] || for _ in $(seq 1 60); do
+    sid="$(collect | awk -F '\t' -v n="$name" '$1 == "here" && $6 == n {print $3; exit}')"
+    [ -n "$sid" ] && break; sleep 1
+  done
+  [ -n "$sid" ] || { say "$name: no session id after 60 s; look with: sj ctl ls"; return 1; }
+  # Just started, it may not be working yet, and a wait would return at once: the turn is over when
+  # the agent is not working and its transcript holds a reply.
+  sj_load_adapter claude 2>/dev/null
+  local end=$(( $(date +%s) + wait )) left
+  while :; do
+    left=$(( end - $(date +%s) )); [ "$left" -gt 0 ] || left=1
+    sjk_wait "$name" "$left" >/dev/null 2>&1
+    st="$(local_here "$sid" "$(collect)" | head -n 1 | cut -f4)"
+    t="$(sjh_find_live_transcript "$cwd" "$sid" 2>/dev/null)"
+    reply=""; [ -n "$t" ] && reply="$(jq -rs '[.[] | select(.type == "assistant") | [.message.content[]? | select(.type == "text") | .text] | join("\n") | select(. != "")] | last // empty' "$t" 2>/dev/null)"
+    [ "$st" = idle ] && [ -n "$reply" ] && break
+    [ "$st" = waiting ] && break
+    [ "$(date +%s)" -lt "$end" ] || break
+    sleep "${SJ_CTL_POLL:-3}"
+  done
+  case "$st" in
+    idle) ;;
+    waiting) say "${sid:0:8} waits at a permission prompt: that is for a human (sj attach ${sid:0:8})"; return 1 ;;
+    *) say "${sid:0:8} is still ${st:-starting} after ${wait}s: left running (sj ctl wait ${sid:0:8})"; return 1 ;;
+  esac
+  printf '%s\n' "${reply:-(no reply text in its transcript)}"
+  [ "$keep" = 1 ] && return 0
+  SJ_KEEP_TMUX="$TMUX_BIN" bash "$APP/bin/sj-reap.sh" stop "$sid" "task done (sj ctl run --wait)"
 }
 
 cmd_stop() {

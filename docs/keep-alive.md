@@ -318,11 +318,25 @@ sj ctl read <sid> [--lines N]             # its screen, or the last N lines of i
 sj ctl wait <sid> [--timeout S]           # until it stops working (default 180 s)
 sj ctl send <sid> [--wait S] -- <text>    # a prompt, only while it is idle at its prompt
 sj ctl interrupt <sid>                    # its stop key
-sj ctl run [--cwd DIR] -- <prompt>        # a new kept Claude session, starting on the prompt
+sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>   # a task agent (below)
 sj stop <sid>                             # screen saved, session published, process stopped
 ```
 
 `/sjctl` does the same from a session, and tells the agent the rules.
+
+- **`sj ctl run` starts a task agent**, which cleans up after itself:
+  - Started from inside hc, it is the caller's child (`--outlive-parent`): Herdr shows it under the
+    caller's tab, where you can watch it.
+  - The reaper stops it (screen saved, session published) once its turn has ended and it sat idle 30
+    min (`SCRUBJAY_TASK_AFTER`), or at once when the session that started it is gone.
+  - `--worktree` runs it in a new git worktree of the folder's repository, on its own branch. Stopping
+    the task removes the worktree and branch, unless something in them is unsaved: uncommitted
+    changes, or commits that are neither on the base nor pushed. Then they stay, and the reap log
+    says where.
+  - `--wait S` waits until its turn ends, prints its last reply and stops it: delegate, answer, done.
+  - A turn its starter did not send means you took it over (typed into it in Herdr, or attached):
+    from then on it is an ordinary kept agent. Watching does not count.
+  - `--keep` starts an ordinary kept agent instead.
 
 - **A send is guarded.** It goes in only while the agent is at its prompt (hc's status `idle`, or
   `done` after a turn), and through hc's own guard, never `--force`: an agent that is working or
