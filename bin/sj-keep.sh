@@ -183,7 +183,9 @@ while [ $# -gt 0 ]; do
     --no-offer) offer=0; shift ;;
     --explain) explain=1; shift ;;
     --detach)  detach=1; shift ;;
-    --parent)  SJK_PARENT="${2:-}"; shift 2 ;;   # read by the keeper's sjk_start; not exported
+    --parent)  # read by the sourced keeper's sjk_start; deliberately not exported
+               # shellcheck disable=SC2034
+               SJK_PARENT="${2:-}"; shift 2 ;;
     --)        shift; break ;;
     -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/,""); print; next} NR>1 {exit}' "$SELF"; exit 0 ;;
     *)         echo "sj-keep: unknown flag '$1' (the command goes after --)" >&2; exit 2 ;;
