@@ -570,18 +570,45 @@ usage: sj ctl ls                                  this machine's live agents: id
        sj ctl wait <sid> [--timeout S]            until it stops working (default 180 s); prints its state
        sj ctl send <sid> [--wait S] -- <text>     a prompt, only while it is idle (hc keeper); with
                                                   --wait, until the turn it started ends
+       sj ctl reply <sid> [--wait S] [--since T]  until its turn ends (default 600 s), then that reply; with
+                                                  --since, only a reply written from epoch T on. Exit 3:
+                                                  it waits at a permission prompt; 4: still working
        sj ctl interrupt <sid>                     its stop key (hc keeper)
-       sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] -- <prompt>
+       sj ctl run [--cwd DIR] [--worktree] [--wait S] [--keep] [--porcelain] -- <prompt>
                                                   a new kept Claude session starting on <prompt>: a task
                                                   agent, stopped (screen saved, published) once its turn
                                                   ended and it sat idle 30 min, or its starter is gone.
                                                   --worktree: in a new git worktree of DIR's repo, removed
                                                   with it when nothing in it is unsaved. --wait: until its
                                                   turn ends, then its last reply, and it is stopped.
-                                                  --keep: no task, kept like any other agent
+                                                  --keep: no task, kept like any other agent.
+                                                  --porcelain: prints <kept-in> <sid> <folder>, tab-separated
        sj ctl stop <sid>                          = sj stop: screen saved, published, stopped
 Not offered, on purpose: answering a permission prompt, changing an agent's mode, sending to itself.
 EOF
+}
+
+# ctl_await <place> <sid> <cwd> <seconds> <since-epoch> — until the agent's turn is over: it is not working
+# and its transcript holds a reply written at or after <since> (0: any). Just started or just sent to, it may
+# not be working yet, and a bare wait would return at once. Sets st (idle|waiting|…) and reply.
+ctl_await() {
+  local place="$1" sid="$2" cwd="$3" wait="$4" since="${5:-0}" end left t
+  sj_load_adapter claude 2>/dev/null
+  end=$(( $(date +%s) + wait ))
+  while :; do
+    left=$(( end - $(date +%s) )); [ "$left" -gt 0 ] || left=1
+    sjk_wait "$place" "$left" >/dev/null 2>&1
+    st="$(local_here "$sid" "$(collect)" | head -n 1 | cut -f4)"
+    t="$(sjh_find_live_transcript "$cwd" "$sid" 2>/dev/null)"
+    reply=""; [ -n "$t" ] && reply="$(jq -rs --argjson since "$since" '[.[] | select(.type == "assistant")
+        | select(((.timestamp // "") | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $since)
+        | [.message.content[]? | select(.type == "text") | .text] | join("\n") | select(. != "")] | last // empty' "$t" 2>/dev/null)"
+    [ "$st" = idle ] && [ -n "$reply" ] && return 0
+    [ "$st" = waiting ] && return 0
+    [ -z "$st" ] && [ $(( $(date +%s) + wait - end )) -gt 30 ] && { st=gone; return 0; }   # not yet listed, at first
+    [ "$(date +%s)" -lt "$end" ] || return 0
+    sleep "${SJ_CTL_POLL:-3}"
+  done
 }
 
 # ctl_target <want> — "<sid>\t<place>\t<state>" of a live agent here, or a message and 1
@@ -654,6 +681,33 @@ cmd_ctl() {
       [ "$rc" = 0 ] && sj_task_get "$place" sent >/dev/null && sj_task_set "$place" sent "$(( $(sj_task_get "$place" sent) + 1 ))"
       [ "$rc" = 9 ] && say "${sid:0:8} is $state, not idle at its prompt: not sent (sj ctl wait ${sid:0:8}, then again)"
       return "$rc" ;;
+    reply)
+      # The reply that ends its current turn: printed, exit 0. 3: it waits at a permission prompt (a
+      # human's); 4: still working after --wait; 1: gone. --since: only a reply written from then on.
+      # An agent started a moment ago may not be listed, or not as kept, yet: give it a minute.
+      local tries=0
+      until t="$(ctl_target "${1:-}" 2>/dev/null)"; do
+        tries=$((tries + 1)); [ "$tries" -lt "${SJ_CTL_GRACE:-30}" ] || { t="$(ctl_target "${1:-}")" || return $?; }
+        sleep 2
+      done
+      shift
+      local since=0; wait=600
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --wait)  wait="${2:-}";  case "$wait"  in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
+          --since) since="${2:-}"; case "$since" in ''|*[!0-9]*) say "--since takes epoch seconds"; return 2 ;; esac; shift 2 ;;
+          *) say "sj ctl reply: unknown argument '$1'"; return 2 ;;
+        esac
+      done
+      IFS="$TAB" read -r sid place state <<<"$t"
+      cwd="$(local_here "$sid" "$(collect)" | head -n 1 | cut -f8)"
+      ctl_await "$place" "$sid" "$cwd" "$wait" "$since"
+      case "$st" in
+        idle)    printf '%s\n' "$reply"; return 0 ;;
+        waiting) say "${sid:0:8} waits at a permission prompt: that is for a human (sj attach ${sid:0:8})"; return 3 ;;
+        gone)    say "${sid:0:8} is gone"; return 1 ;;
+        *)       say "${sid:0:8} is still ${st:-starting} after ${wait}s"; return 4 ;;
+      esac ;;
     interrupt)
       t="$(ctl_target "${1:-}")" || return $?
       IFS="$TAB" read -r sid place state <<<"$t"
@@ -670,13 +724,14 @@ cmd_ctl() {
 # task agent unless --keep: <run>/tasks/<group> (sj_task_file in bin/lib.sh) says who started it and
 # what it owns, and bin/sj-reap.sh stops it once done. Started from inside hc, it is the caller's child.
 ctl_run() {
-  local cwd="$PWD" wt=0 wait="" keep=0 name repo base branch dir sid="" t i st reply
+  local cwd="$PWD" wt=0 wait="" keep=0 porcelain=0 name repo base branch dir sid="" t i st reply
   while [ $# -gt 0 ]; do
     case "$1" in
       --cwd) cwd="${2:-}"; shift 2 ;;
       --worktree) wt=1; shift ;;
       --wait) wait="${2:-}"; case "$wait" in ''|*[!0-9]*) say "--wait takes seconds"; return 2 ;; esac; shift 2 ;;
       --keep) keep=1; shift ;;
+      --porcelain) porcelain=1; shift ;;
       --) shift; break ;;
       -*) say "sj ctl run: unknown flag '$1' (the prompt goes after --)"; ctl_usage >&2; return 2 ;;
       *) break ;;
@@ -721,29 +776,16 @@ ctl_run() {
       sj_task_set "$name" base "$base"; sj_task_set "$name" branch "$branch"
     fi
   fi
-  echo "started $name in $(sj_pretty_path "$cwd")${parent[*]:+, under this terminal in Herdr}$([ "$keep" = 0 ] && printf ', a task agent')"
-  [ -n "$wait" ] || { echo "its session id comes with its first hook: sj ctl ls"; return 0; }
+  if [ "$porcelain" = 1 ]; then printf '%s\t%s\t%s\n' "$name" "$sid" "$cwd"
+  else echo "started $name in $(sj_pretty_path "$cwd")${parent[*]:+, under this terminal in Herdr}$([ "$keep" = 0 ] && printf ', a task agent')${sid:+, session ${sid:0:8}}"; fi
+  [ -n "$wait" ] || return 0
   # --wait: its id (known when python3 gave one), then its turn, then its last reply, then it is stopped
   [ -n "$sid" ] || for _ in $(seq 1 60); do
     sid="$(collect | awk -F '\t' -v n="$name" '$1 == "here" && $6 == n {print $3; exit}')"
     [ -n "$sid" ] && break; sleep 1
   done
   [ -n "$sid" ] || { say "$name: no session id after 60 s; look with: sj ctl ls"; return 1; }
-  # Just started, it may not be working yet, and a wait would return at once: the turn is over when
-  # the agent is not working and its transcript holds a reply.
-  sj_load_adapter claude 2>/dev/null
-  local end=$(( $(date +%s) + wait )) left
-  while :; do
-    left=$(( end - $(date +%s) )); [ "$left" -gt 0 ] || left=1
-    sjk_wait "$name" "$left" >/dev/null 2>&1
-    st="$(local_here "$sid" "$(collect)" | head -n 1 | cut -f4)"
-    t="$(sjh_find_live_transcript "$cwd" "$sid" 2>/dev/null)"
-    reply=""; [ -n "$t" ] && reply="$(jq -rs '[.[] | select(.type == "assistant") | [.message.content[]? | select(.type == "text") | .text] | join("\n") | select(. != "")] | last // empty' "$t" 2>/dev/null)"
-    [ "$st" = idle ] && [ -n "$reply" ] && break
-    [ "$st" = waiting ] && break
-    [ "$(date +%s)" -lt "$end" ] || break
-    sleep "${SJ_CTL_POLL:-3}"
-  done
+  ctl_await "$name" "$sid" "$cwd" "$wait" 0
   case "$st" in
     idle) ;;
     waiting) say "${sid:0:8} waits at a permission prompt: that is for a human (sj attach ${sid:0:8})"; return 1 ;;

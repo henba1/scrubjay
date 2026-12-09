@@ -159,6 +159,45 @@ linger is on, and how the last run went.
 Each run shows its status, duration and reason, the start of its last reply, any denied calls, and
 links to its sessions. The **job** filter limits the map to the sessions a job started.
 
+## Workflows
+
+A job with `[[steps]]` is a workflow: one `task` step, then at most one `review` step. `bin/sj-flow.sh`
+coordinates them; `sj job run <name>` starts one, and a job without `when` runs only by hand.
+
+```toml
+name = "readme-intel"
+host = "henpi"
+cwd = "~/code/intel_platform"
+coordinator_model = "claude-sonnet-5-5"   # decides the task agent's questions
+max_rounds = 2                            # review rounds before the person decides
+escalate = ["publishing a release"]       # added to the list below
+
+[[steps]]
+role = "task"
+worktree = true
+timeout = "30min"                         # per turn
+prompt = "/readme check"
+
+[[steps]]
+role = "review"
+model = "claude-sonnet-5-5"
+prompt = "Review this pull request against the task."
+```
+
+- **Task:** a kept task agent (`sj ctl run`), so it can be watched and steered. Its prompt ends with the
+  working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
+  `STATUS: question <q>` or `STATUS: blocked <why>`, after the URL of any pull request it made.
+- **Questions:** a short `claude -p` answers them, or escalates when the answer touches the list:
+  merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
+  seen outside the repository besides its own pull request.
+- **Review:** a fresh, read-only `claude -p` that ends with `VERDICT: approve` or
+  `VERDICT: changes <what>`. Changes go back to the task agent.
+- **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you
+  like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?* A task agent
+  left waiting for you is no longer stopped when idle.
+
+The record's `flow` holds every step, reply, decision and verdict.
+
 ## Later
 
 - **Usage windows.** Plan limits come in rolling 5-hour windows. With `when = "next-window"`, a

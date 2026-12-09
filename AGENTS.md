@@ -109,6 +109,9 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   never printed (sj-doctor masks it; it posts a test push only with `--push`). `sj-notify.sh test-push`
   sends one. Which place an agent runs in, and whether it is attached, is `sj_keeper_place_of` in
   `bin/lib.sh`, shared with `bin/sj-reap.sh`. Tests: `tests/test_notify.sh`, `tests/test_push.sh`.
+- `bin/sj-flow.sh` — workflows: a job with `[[steps]]` (a task, then a review) coordinated through `sj ctl`.
+  Task agents end replies with a `STATUS:` line; questions are decided by a short `claude -p` or escalated;
+  the review's `VERDICT:` approves or sends changes back. Docs: `docs/jobs.md` (Workflows). Tests: `tests/test_flow.sh`.
 - `bin/sj-job.sh` — jobs: agents started on a schedule (`sj job`, `/sjjob`). Specs are
   `<data>/jobs/<name>.toml`, read by `bin/sj-job.py` (TOML → JSON, and the run record from the
   stream-json). A run is `claude -p --permission-mode dontAsk` with the job's settings profile, under a

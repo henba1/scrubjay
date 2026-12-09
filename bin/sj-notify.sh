@@ -238,6 +238,7 @@ job() {
     failed)  title="failed";    prio=4; tag=dodo ;;
     timeout) title="timed out"; prio=4; tag=dodo ;;
     ok)      [ -n "$url" ] || return 0; title="done"; prio=3; tag=dove ;;
+    escalated) title="needs you"; prio=4; tag=raising_hand ;;
     *) return 0 ;;
   esac
   quiet_now && prio=2

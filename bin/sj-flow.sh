@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# Copyright (c) 2026 Hendrik Baacke. See LICENSE.
+#
+# sj-flow.sh — a workflow's coordinator: runs a job's [[steps]] (one task, then at most one review)
+# through `sj ctl`, decides what it may, and hands the rest to a person. Started by bin/sj-job.sh.
+#
+#   bash sj-flow.sh <spec.json> <work-dir>
+#
+# The task agent is a kept task agent (sj ctl run): visible and steerable while it works. Its prompt
+# ends with PROTOCOL, so every reply ends with a STATUS line the coordinator reads; prose is never parsed
+# for intent. A question goes to a short `claude -p` decision: answered, or escalated when it touches
+# the escalation list. The review is a fresh read-only `claude -p` whose VERDICT line approves or sends
+# changes back to the task agent, at most max_rounds times. What needs a person ends the run as
+# `escalated`, with the question as its reason: bin/sj-job.sh records it and the push asks it.
+#
+# Out: <work>/flow.jsonl (one event per line) and <work>/flow.result
+# ({status, reason, pr, task_session}). Exit 0 done, 10 escalated, 124 timeout, 1 failed.
+set -uo pipefail
+APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)" || exit 1
+. "$APP/bin/lib.sh"
+sj_load_config
+
+SPEC="${1:?usage: sj-flow.sh <spec.json> <work-dir>}" WORK="${2:?usage: sj-flow.sh <spec.json> <work-dir>}"
+mkdir -p "$WORK" || exit 1
+if [ -n "${SJ_FLOW_CTL:-}" ]; then CTL=("$SJ_FLOW_CTL"); else CTL=(bash "$APP/bin/sj.sh" ctl); fi
+CLAUDE="${SJ_FLOW_CLAUDE:-claude}"
+EV="$WORK/flow.jsonl"
+TAB="$(printf '\t')"
+MAXQ="${SCRUBJAY_FLOW_MAX_QUESTIONS:-3}"
+
+jf() { jq -r "$1" "$SPEC"; }
+ev() {  # ev <step> <event> <text>
+  jq -nc --arg step "$1" --arg event "$2" --arg text "$3" '{t: (now | todate), step: $step, event: $event, text: $text}' >> "$EV"
+}
+
+ESCALATE_ALWAYS="merging a pull request; pushing to a branch you did not create, or one another agent or pull request owns; secrets, tokens or credentials; deleting data, branches or files beyond the task; anything irreversible or seen outside the repository other than opening or updating this task's pull request"
+EXTRA="$(jq -r '.escalate | join("; ")' "$SPEC")"
+ESCALATE="$ESCALATE_ALWAYS${EXTRA:+; $EXTRA}"
+
+PROTOCOL="Working rules for this task, from the coordinator that started you:
+- Never do any of these yourself; ask instead: $ESCALATE.
+- End every reply with exactly one last line:
+  STATUS: done          when the task is complete
+  STATUS: question <q>  when you need a decision before going on (then stop and wait)
+  STATUS: blocked <why> when you cannot go on
+- If you opened or updated a pull request, put its URL on a line of its own before the STATUS line."
+
+status_of() { printf '%s\n' "$1" | grep -E '^[*_` ]*STATUS:' | tail -n 1 | sed -E 's/^[*_` ]*STATUS:[*_` ]*//; s/[*_`]+$//'; }
+pr_of()     { printf '%s\n' "$1" | grep -Eo 'https://github\.com/[^[:space:])>`*]+/pull/[0-9]+' | tail -n 1; }
+
+result() {  # result <status> <reason> — writes flow.result and exits with the status's code
+  jq -nc --arg status "$1" --arg reason "$2" --arg pr "${PR:-}" --arg sid "${SID:-}" \
+    '{status: $status, reason: $reason, pr: $pr, task_session: $sid}' > "$WORK/flow.result"
+  ev flow "$1" "$2"
+  case "$1" in ok) exit 0 ;; escalated) exit 10 ;; timeout) exit 124 ;; *) exit 1 ;; esac
+}
+stop_task() { [ -n "${SID:-}" ] && "${CTL[@]}" stop "$SID" >> "$WORK/flow.log" 2>&1; return 0; }
+hand_over() {  # the task agent stays for the person: no longer a task the reaper stops when idle
+  [ -n "${NAME:-}" ] && mv -f "$(sj_task_file "$NAME")" "$(sj_task_file "$NAME").adopted" 2>/dev/null
+  return 0
+}
+
+decide() {  # decide <question> — "ANSWER: …" or "ESCALATE: …", one line
+  local q="$1" out
+  out="$(cd "$TCWD" 2>/dev/null && printf '%s' "You coordinate an agent working on this task:
+$TASK_PROMPT
+
+It asks: $q
+
+Things only the owner decides: $ESCALATE. Escalate also when the answer is a judgement about the owner's
+intent that the task does not settle. Otherwise answer it yourself, decisively and briefly; you may read
+the repository to do so.
+Reply with exactly one line: ANSWER: <the answer> or ESCALATE: <why the owner must decide>." |
+    sj_timeout 300 "$CLAUDE" -p ${CMODEL:+--model "$CMODEL"} --permission-mode dontAsk \
+      --allowedTools Read Grep Glob 2>> "$WORK/stderr.log")"
+  printf '%s\n' "$out" | grep -E '^(ANSWER|ESCALATE):' | tail -n 1
+}
+
+review() {  # review — "VERDICT: approve" or "VERDICT: changes …"
+  local out
+  out="$(cd "$TCWD" 2>/dev/null && printf '%s' "$(jq -r '.steps[1].prompt' "$SPEC")
+
+The task was:
+$TASK_PROMPT
+
+Its pull request: $PR (read it with gh pr view / gh pr diff). Review only what the task asked for.
+End with exactly one last line: VERDICT: approve, or VERDICT: changes <what must change, concretely>." |
+    sj_timeout "$(jq -r '.steps[1].timeout_s' "$SPEC")" "$CLAUDE" -p \
+      ${RMODEL:+--model "$RMODEL"} --permission-mode dontAsk \
+      --allowedTools Read Grep Glob "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(git diff:*)" "Bash(git log:*)" \
+      2>> "$WORK/stderr.log")"
+  ev review reply "$(printf '%s' "$out" | tail -c 4000)"
+  printf '%s\n' "$out" | grep -E '^[*_` ]*VERDICT:' | tail -n 1 | sed -E 's/^[*_` ]*VERDICT:[*_` ]*//; s/[*_`]+$//'
+}
+
+# until_done — the task agent's turns until STATUS: done; questions decided or escalated on the way
+until_done() {
+  local reply rc st asked=0 nudged=0 d p
+  while :; do
+    reply="$("${CTL[@]}" reply "$SID" --wait "$TSEC" --since "$SINCE" 2>> "$WORK/flow.log")"; rc=$?
+    case "$rc" in
+      0) ;;
+      3) hand_over; result escalated "the task agent waits at a permission prompt: sj attach ${SID:0:8}" ;;
+      4) stop_task; result timeout "the task agent was still working after $TSEC s" ;;
+      *) result failed "the task agent is gone" ;;
+    esac
+    ev task reply "$(printf '%s' "$reply" | tail -c 4000)"
+    p="$(pr_of "$reply")"; [ -n "$p" ] && PR="$p"
+    st="$(status_of "$reply")"
+    case "$st" in
+      done*) return 0 ;;
+      question*)
+        asked=$((asked + 1)); st="${st#question}"; st="${st# }"
+        [ "$asked" -le "$MAXQ" ] || { hand_over; result escalated "question $asked, more than $MAXQ: $st"; }
+        d="$(decide "$st")"; ev coordinator decision "$d"
+        case "$d" in
+          ANSWER:*) SINCE="$(date +%s)"; "${CTL[@]}" send "$SID" -- "${d#ANSWER: }" >> "$WORK/flow.log" 2>&1 \
+                      || { hand_over; result escalated "could not answer the task agent: $st"; } ;;
+          *) hand_over; result escalated "the task agent asks: $st${d:+ (${d#ESCALATE: })}" ;;
+        esac ;;
+      blocked*) hand_over; result escalated "the task agent is blocked: ${st#blocked }" ;;
+      *)
+        [ "$nudged" = 0 ] || { hand_over; result escalated "the task agent ends without a STATUS line: sj ctl read ${SID:0:8}"; }
+        nudged=1; SINCE="$(date +%s)"
+        "${CTL[@]}" send "$SID" -- "End your reply with the STATUS line the working rules ask for." >> "$WORK/flow.log" 2>&1 ;;
+    esac
+  done
+}
+
+# ---- run ----
+TASK_PROMPT="$(jf '.steps[0].prompt')"
+TSEC="$(jf '.steps[0].timeout_s')"
+CMODEL="$(jf '.coordinator_model // empty')"
+RMODEL="$(jf '.steps[1].model // empty')"
+ROUNDS="$(jf '.max_rounds')"
+PR="" SID="" NAME="" TCWD=""
+args=(run --porcelain --cwd "$(jf .cwd)")
+[ "$(jf '.steps[0].worktree')" = true ] && args+=(--worktree)
+line="$("${CTL[@]}" "${args[@]}" -- "$TASK_PROMPT
+
+$PROTOCOL" 2>> "$WORK/flow.log" | tail -n 1)"
+IFS="$TAB" read -r NAME SID TCWD <<<"$line"
+[ -n "$SID" ] || result failed "the task agent did not start: $(tail -n 1 "$WORK/flow.log" 2>/dev/null)"
+ev task started "$NAME $SID $TCWD"
+SINCE=0
+until_done
+
+if [ "$(jf '.steps | length')" -lt 2 ]; then stop_task; result ok "done${PR:+: $PR}"; fi
+[ -n "$PR" ] || { stop_task; result ok "done, no pull request to review"; }
+round=1
+while :; do
+  v="$(review)"; ev review verdict "$v"
+  case "$v" in
+    approve*) break ;;
+    changes*)
+      [ "$round" -lt "$ROUNDS" ] || { hand_over; result escalated "review still asks for changes after $round rounds on $PR: ${v#changes }"; }
+      round=$((round + 1)); SINCE="$(date +%s)"
+      "${CTL[@]}" send "$SID" -- "The reviewer asks for changes to $PR: ${v#changes }
+Make them, push to the same pull request, and end with the STATUS line." >> "$WORK/flow.log" 2>&1 \
+        || { hand_over; result escalated "could not send the review to the task agent: ${v#changes }"; }
+      until_done ;;
+    *) hand_over; result escalated "the review gave no VERDICT on $PR: sj job log" ;;
+  esac
+done
+stop_task
+result escalated "approved by review: merge $PR?"

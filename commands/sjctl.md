@@ -17,6 +17,7 @@ characters will do), never by tmux pane. From a session you drive it with the sa
 | `sj ctl ls` | live agents here: id, state (working / waiting / idle), the kept session, folder |
 | `sj ctl read <sid> [--lines N]` | its screen, or the last N lines of its history |
 | `sj ctl wait <sid> [--timeout S]` | until it stops working (default 180 s) |
+| `sj ctl reply <sid> [--wait S] [--since T]` | until its turn ends, then that reply (exit 3: a permission prompt; 4: still working) |
 | `sj ctl send <sid> [--wait S] -- <text>` | a prompt, only while it is idle at its prompt (hc keeper) |
 | `sj ctl interrupt <sid>` | its stop key (hc keeper) |
 | `sj ctl run [--cwd DIR] [--worktree] [--wait S] -- <prompt>` | a task agent starting on that prompt: stopped and cleaned up once done (idle 30 min, or you are gone); `--worktree` gives it its own git worktree, `--wait` returns its last reply and stops it |

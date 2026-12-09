@@ -260,7 +260,15 @@ cmd_run() {
       ( cd "$cwd" && export "${env[@]}" && bash -c "$p" ) >> "$work/pre.log" 2>&1 || { status=failed stage=pre reason="pre failed: $p"; }
     done
     local -a a=()
-    if [ "$status" = ok ]; then
+    if [ "$status" = ok ] && [ "$(jf "$s" '.steps | length')" -gt 0 ]; then
+      # A workflow: bin/sj-flow.sh coordinates its steps; its result is the run's status.
+      printf '%s' "$s" > "$work/spec.json"
+      ( cd "$cwd" && export "${env[@]}" && bash "$APP/bin/sj-flow.sh" "$work/spec.json" "$work" ) \
+        >> "$work/flow.log" 2>> "$work/stderr.log" </dev/null
+      rc=$?; codes+=("$rc"); stage=flow
+      status="$(jq -r '.status // empty' "$work/flow.result" 2>/dev/null)"; reason="$(jq -r '.reason // empty' "$work/flow.result" 2>/dev/null)"
+      [ -n "$status" ] || { status=failed reason="the coordinator ended without a result (exit $rc)"; }
+    elif [ "$status" = ok ]; then
       while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" "$sid" "$(jf "$s" .prompt)")
       ( cd "$cwd" && export "${env[@]}" && sj_timeout "$tsec" "${a[@]}" ) >> "$stream" 2>> "$work/stderr.log" </dev/null
       rc=$?; codes+=("$rc"); stage=prompt
@@ -290,6 +298,12 @@ cmd_run() {
   python3 "$APP/bin/sj-job.py" record "$dir/.$rid.meta" "$stream" > "$rec.tmp" 2>/dev/null && mv -f "$rec.tmp" "$rec" \
     || printf '%s\n' "$meta" > "$rec"
   rm -f "$dir/.$rid.meta" "$rec.tmp"
+  if [ -f "$work/flow.result" ]; then   # a workflow's steps and decisions, its PR, and the reason as its result
+    jq --slurpfile ev "$work/flow.jsonl" --slurpfile res "$work/flow.result" \
+      '. + {flow: $ev, pr: $res[0].pr, task_session: $res[0].task_session}
+       | if (.result // "") == "" then .result = ([$res[0].reason, $res[0].pr] | map(select(. != "")) | join("\n")) else . end' \
+      "$rec" > "$rec.f" 2>/dev/null && mv -f "$rec.f" "$rec"; rm -f "$rec.f"
+  fi
   status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"
   if [ -n "$(jf "$s" .on_failure)" ] && { [ "$status" = failed ] || [ "$status" = timeout ]; }; then
     run_on_failure "$s" "$rec" "$work" "$cwd" "$dir/$rid.on_failure.stream" "$stream" "${env[@]}"
@@ -311,7 +325,7 @@ cmd_run() {
   fi
   status="$(jq -r .status "$rec" 2>/dev/null || echo "$status")"
   say "$n · $rid · $status${reason:+ · $reason}"
-  case "$status" in ok|skipped) return 0 ;; timeout) return 124 ;; *) return 1 ;; esac
+  case "$status" in ok|skipped|escalated) return 0 ;; timeout) return 124 ;; *) return 1 ;; esac
 }
 
 # ---- reading runs -------------------------------------------------------------------------------
@@ -401,6 +415,7 @@ cmd_install() {
     s="$(sj_job_get "$n" 2>/dev/null)" || { say "skipping $n: the spec does not read (sj job show $n)"; continue; }
     if [ "$(jf "$s" .host)" != "$here" ] || [ "$(jf "$s" .enabled)" != true ]; then continue; fi
     local when; when="$(jf "$s" .when)"
+    [ -n "$when" ] || continue   # no schedule: run by hand (sj job run)
     if sj_has systemd-analyze && ! systemd-analyze calendar "$when" >/dev/null 2>&1; then
       say "skipping $n: systemd does not read when = \"$when\""; continue
     fi

@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# Copyright (c) 2026 Hendrik Baacke. See LICENSE.
+
+# bin/sj-flow.sh — a workflow's coordinator. `sj ctl` and `claude` are stubs here: each scenario scripts
+# the task agent's replies (one file per reply), the coordinator's decision and the review's verdicts,
+# and checks what the coordinator sent, stopped and concluded.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+sj_sandbox
+need_cmd python3 "flow" || { finish; exit $?; }
+python3 -c 'import tomllib' 2>/dev/null || { skip "flow" "python3 has no tomllib (3.11+)"; finish; exit $?; }
+
+F="$APP/bin/sj-flow.sh"
+S="$SANDBOX/stub"; mkdir -p "$S" "$SANDBOX/repo"
+
+# sj ctl: run prints its porcelain line; reply hands out $S/replies/<n> in order (exit $S/rc/<n> if set)
+cat > "$S/ctl" <<'EOF'
+#!/usr/bin/env bash
+S="$(dirname "$0")"
+printf '%s\n' "$*" >> "$S/ctl.calls"
+case "$1" in
+  run)   printf 'sj-claude-repo-task\t11111111-2222-4333-8444-555555555555\t%s\n' "$SANDBOX/repo" ;;
+  reply) n=$(( $(cat "$S/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/n"
+         [ -f "$S/rc/$n" ] && exit "$(cat "$S/rc/$n")"
+         [ -f "$S/replies/$n" ] || exit 4
+         cat "$S/replies/$n" ;;
+  send|stop) ;;
+esac
+EOF
+# claude -p: the decision prompt gets $S/decide; a review prompt the next of $S/verdicts/<n>
+cat > "$S/claude" <<'EOF'
+#!/usr/bin/env bash
+S="$(dirname "$0")"
+p="$(cat)"; printf '%s\n' "$*" >> "$S/claude.calls"
+case "$p" in
+  *"It asks:"*) cat "$S/decide" ;;
+  *VERDICT*) n=$(( $(cat "$S/vn" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$S/vn"; cat "$S/verdicts/$n" ;;
+esac
+EOF
+chmod +x "$S/ctl" "$S/claude"
+export SJ_FLOW_CTL="$S/ctl" SJ_FLOW_CLAUDE="$S/claude" SANDBOX
+
+spec() {  # spec <with-review 0|1> [max_rounds]
+  local f="$SANDBOX/spec.toml"
+  printf 'name = "spec"\nhost = "testhost"\ncwd = "%s"\ncoordinator_model = "claude-sonnet-5-5"\nmax_rounds = %s\nescalate = ["publishing a release"]\n[[steps]]\nrole = "task"\nprompt = "/readme check"\nworktree = true\n' \
+    "$SANDBOX/repo" "${2:-2}" > "$f"
+  [ "$1" = 1 ] && printf '[[steps]]\nrole = "review"\nprompt = "Review this pull request."\nmodel = "claude-sonnet-5-5"\n' >> "$f"
+  python3 "$APP/bin/sj-job.py" spec "$f" > "$SANDBOX/spec.json"
+}
+fresh() { rm -rf "$S/replies" "$S/rc" "$S/verdicts" "$S/work" "$S"/n "$S"/vn "$S"/*.calls "$S/decide"; mkdir -p "$S/replies" "$S/rc" "$S/verdicts"; }
+reply() { printf '%s\n' "$2" > "$S/replies/$1"; }
+flow() { bash "$F" "$SANDBOX/spec.json" "$S/work" >/dev/null 2>&1; echo $?; }
+res() { jq -r ".$1" "$S/work/flow.result"; }
+PR="https://github.com/acme/widget/pull/122"
+
+section "the spec: steps make a workflow"
+spec 1
+assert_eq "two steps, task first" "task review" "$(jq -r '[.steps[].role] | join(" ")' "$SANDBOX/spec.json")"
+assert_eq "no top-level prompt needed, no schedule" "0" "$(python3 "$APP/bin/sj-job.py" spec "$SANDBOX/spec.toml" >/dev/null 2>&1; echo $?)"
+printf 'name="bad"\nhost="h"\ncwd="/x"\n[[steps]]\nrole="review"\nprompt="p"\ncolour=1\n' > "$SANDBOX/bad.toml"
+err="$(python3 "$APP/bin/sj-job.py" spec "$SANDBOX/bad.toml" 2>&1 >/dev/null)"
+assert_contains "the task comes first"        "$err" "one task step first"
+assert_contains "an unknown step key is named" "$err" "step 1: unknown key 'colour'"
+
+section "done, a PR, review approves: one question for the person — merge?"
+fresh; spec 1
+reply 1 "Added the missing row.
+$PR
+STATUS: done"
+echo "VERDICT: approve" > "$S/verdicts/1"
+assert_eq "exit: escalated" 10 "$(flow)"
+assert_eq "the question" "approved by review: merge $PR?" "$(res reason)"
+assert_eq "the PR is recorded" "$PR" "$(res pr)"
+assert_contains "the task ran in a worktree, with the protocol" "$(head -n 1 "$S/ctl.calls")" "--worktree"
+assert_contains "  …its prompt ends with the STATUS rules"     "$(cat "$S/ctl.calls")" "STATUS: done"
+assert_contains "  …and names the escalation list, the spec's own too" "$(cat "$S/ctl.calls")" "publishing a release"
+assert_contains "the task agent is stopped once approved" "$(tail -n 1 "$S/ctl.calls")" "stop 11111111"
+assert_contains "the review is read-only" "$(cat "$S/claude.calls")" "Bash(gh pr diff:*)"
+assert_eq "events: started, reply, verdict, end" "started reply reply verdict escalated" \
+  "$(jq -r .event "$S/work/flow.jsonl" | tr '\n' ' ' | sed 's/ $//')"
+
+section "a question the coordinator may answer: answered, then done"
+fresh; spec 0
+reply 1 "Should the section be a table or a list?
+STATUS: question table or list?"
+reply 2 "**STATUS: done**"
+echo "ANSWER: a table, like the rest of the README" > "$S/decide"
+assert_eq "exit: done" 0 "$(flow)"
+assert_contains "the answer went to the task agent" "$(grep '^send' "$S/ctl.calls")" "a table, like the rest of the README"
+assert_contains "  …and the next reply was awaited from then on" "$(grep '^reply' "$S/ctl.calls" | sed -n 2p)" "--since "
+assert_contains "the decision is made by the coordinator's model" "$(cat "$S/claude.calls")" "--model claude-sonnet-5-5"
+
+section "a question for the owner: escalated, the agent left running"
+fresh; spec 0
+reply 1 "STATUS: question may I push the row to PR #123's branch?"
+echo "ESCALATE: another agent owns that branch" > "$S/decide"
+assert_eq "exit: escalated" 10 "$(flow)"
+assert_contains "the question, and why" "$(res reason)" "may I push the row to PR #123's branch? (another agent owns that branch)"
+check "nothing was sent" bash -c '! grep -q "^send" "$1"' _ "$S/ctl.calls"
+check "and it was not stopped" bash -c '! grep -q "^stop" "$1"' _ "$S/ctl.calls"
+
+section "review asks for changes: back to the task agent, then approved"
+fresh; spec 1
+reply 1 "$PR
+STATUS: done"
+reply 2 "Fixed.
+STATUS: done"
+echo "VERDICT: changes list all four skills" > "$S/verdicts/1"
+echo "VERDICT: approve" > "$S/verdicts/2"
+assert_eq "exit: escalated (merge?)" 10 "$(flow)"
+assert_contains "the reviewer's changes went to the task agent" "$(grep '^send' "$S/ctl.calls")" "list all four skills"
+assert_eq "two reviews" 2 "$(grep -c . "$S/claude.calls")"
+assert_contains "then the merge question" "$(res reason)" "merge $PR?"
+
+section "review and task still apart after max_rounds: the person decides"
+fresh; spec 1 2
+reply 1 "$PR
+STATUS: done"
+reply 2 "STATUS: done"
+echo "VERDICT: changes A" > "$S/verdicts/1"
+echo "VERDICT: changes B" > "$S/verdicts/2"
+assert_eq "exit: escalated" 10 "$(flow)"
+assert_contains "after two rounds" "$(res reason)" "after 2 rounds"
+
+section "no STATUS line: asked once, then escalated"
+fresh; spec 0
+reply 1 "All done I think."
+reply 2 "Still no status."
+assert_eq "exit: escalated" 10 "$(flow)"
+assert_contains "it was asked for the STATUS line" "$(grep '^send' "$S/ctl.calls")" "STATUS line"
+assert_contains "then escalated" "$(res reason)" "without a STATUS line"
+
+section "a permission prompt, a block, a timeout"
+fresh; spec 0; echo 3 > "$S/rc/1"
+assert_eq "permission prompt: escalated" 10 "$(flow)"
+assert_contains "  …with where to attach" "$(res reason)" "sj attach 11111111"
+fresh; spec 0; reply 1 "STATUS: blocked gh is not authenticated"
+assert_eq "blocked: escalated" 10 "$(flow)"
+assert_contains "  …with why" "$(res reason)" "gh is not authenticated"
+fresh; spec 0
+assert_eq "still working: timeout" 124 "$(flow)"
+assert_contains "  …and the agent stopped" "$(tail -n 1 "$S/ctl.calls")" "stop 11111111"
+
+section "sj job run: a workflow's record, and the push asks the question"
+fresh
+mkdir -p "$SCRUBJAY_DATA/jobs"; spec 1; cp "$SANDBOX/spec.toml" "$SCRUBJAY_DATA/jobs/spec.toml"
+printf 'notify = "cat > %s/notified.json"\n' "$SANDBOX" | cat - "$SCRUBJAY_DATA/jobs/spec.toml" > "$SANDBOX/t" && mv "$SANDBOX/t" "$SCRUBJAY_DATA/jobs/spec.toml"
+reply 1 "$PR
+STATUS: done"
+echo "VERDICT: approve" > "$S/verdicts/1"
+bash "$APP/bin/sj-job.sh" run spec >/dev/null 2>&1; rc=$?
+assert_eq "an escalated run is no failure" 0 "$rc"
+rec="$(ls "$HOME/.scrubjay/run/jobs/spec/"*.run | tail -n 1)"
+assert_eq "status escalated" escalated "$(jq -r .status "$rec")"
+assert_eq "its reason is the question" "approved by review: merge $PR?" "$(jq -r .reason "$rec")"
+assert_eq "the steps are in the record" 5 "$(jq '.flow | length' "$rec")"
+assert_eq "the PR too" "$PR" "$(jq -r .pr "$rec")"
+assert_eq "the notify hook got it" escalated "$(jq -r .status "$SANDBOX/notified.json" 2>/dev/null)"
+out="$(SJ_JOB_UNIT_DIR="$SANDBOX/units" SJ_JOB_SYSTEMCTL=true bash "$APP/bin/sj-doctor.sh" jobs 2>&1 | sed "s/\x1b\[[0-9;]*m//g")"
+assert_contains "the doctor: by hand only, no missing timer" "$out" "no schedule, run by hand"
+assert_contains "  …and the question as a note, not a ✗" "$out" "approved by review: merge"
+
+finish
