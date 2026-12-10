@@ -1342,22 +1342,28 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">coordinator_model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-5-5"</span><span class="w">   </span><span class="c1"># decides the task agent's questions</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">max_rounds</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w">                            </span><span class="c1"># review rounds before the person decides</span>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">escalate</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"publishing a release"</span><span class="p">]</span><span class="w">       </span><span class="c1"># added to the list below</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="k">[[steps]]</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"task"</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">worktree</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"30min"</span><span class="w">                         </span><span class="c1"># per turn</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/readme check"</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="k">[[steps]]</span>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"review"</span>
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-5-5"</span>
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Review this pull request against the task."</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"60min"</span><span class="w">                         </span><span class="c1"># the whole run's budget</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="k">[[steps]]</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"task"</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="n">worktree</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="n">timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"30min"</span><span class="w">                         </span><span class="c1"># per turn</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">max_turns</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">6</span><span class="w">                             </span><span class="c1"># replies, before the person decides</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="n">profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"profiles/readme.json"</span><span class="w">          </span><span class="c1"># its settings; the rest is denied (permission_mode)</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">skill</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"readme"</span><span class="w">                          </span><span class="c1"># = prompt "/readme check"</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"check"</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="k">[[steps]]</span>
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="n">role</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"review"</span>
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude-sonnet-5-5"</span>
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a><span class="n">prompt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Review this pull request against the task."</span>
 </code></pre></div>
 <ul>
 <li><strong>Task:</strong> a kept task agent (<code>sj ctl run</code>), so it can be watched and steered. It runs on the step's
-  <code>model</code>, else the job's. Its prompt ends with the
-  working rules: what it must never do itself, and that every reply ends with <code>STATUS: done</code>,
+  <code>model</code> and <code>profile</code>, else the job's. With a profile, it runs in the job's <code>permission_mode</code>
+  (default <code>dontAsk</code>): what neither the profile nor your settings allow is denied, so it never stops at a prompt.
+  Without one, it has your usual permissions and a prompt escalates the run. <code>skill</code> is a slash
+  command; <code>prompt</code> is then its argument. The coordinator and the reviewer see only that <code>/skill args</code> line, not the skill's text: say in <code>prompt</code> what done looks like. Its prompt ends with the working rules: what it must never do itself, and that every reply ends with <code>STATUS: done</code>,
   <code>STATUS: question &lt;q&gt;</code> or <code>STATUS: blocked &lt;why&gt;</code>, after the URL of any pull request it made.</li>
 <li><strong>Questions:</strong> a short <code>claude -p</code> answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
@@ -1368,8 +1374,11 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
   branch, pushing tags, <code>--all</code> / <code>--mirror</code> and <code>gh pr merge</code>. A collision always goes to you, never to
   the model. Before the review, the coordinator claims the pull request's branch for the task agent
   itself: a branch another agent works on or the task did not create ends the run as <code>escalated</code>.</li>
-<li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> (the step's <code>model</code>, else the job's) that ends with <code>VERDICT: approve</code> or
-  <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent.</li>
+<li><strong>Review:</strong> a fresh, read-only <code>claude -p</code> on the step's <code>model</code>, else the job's, that ends with <code>VERDICT: approve</code> or <code>VERDICT: changes &lt;what&gt;</code>. Changes go back to the task agent. It never inherits
+  the job's <code>profile</code>: only its own, which adds to its read-only tools.</li>
+<li><strong>Budget:</strong> the job's <code>timeout</code> covers the whole run: the review, the coordinator's decisions and
+  the CI wait get only what is left of it. The task step's <code>max_turns</code> caps its agent's replies. Over either, the task agent is stopped (interrupted first if it is working) and the run
+  escalates: <em>budget hit, max_turns = 6 reached</em>. <code>sj resume &lt;sid&gt;</code> goes on from where it stopped.</li>
 <li><strong>Escalated:</strong> the run ends with status <code>escalated</code> and the question as its reason, pushed to you
   like any job result; <code>/sjdoctor</code> lists it. An approved review ends there too: <em>merge #N?</em>, once
   the pull request's CI checks are done (up to <code>SCRUBJAY_FLOW_CI_WAIT</code>, 10 min). Failing checks, or ones
