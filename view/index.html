@@ -1145,7 +1145,7 @@ $("jobs").onclick = openJobs;
 // the tool profiles they run under. All reading, checking and writing is `sj job edit` (bin/sj-flowedit.py)
 // behind /api/flow*; the page only holds what you have changed and not saved yet.
 const F = { name: "", raw: {}, header: "", read: {}, profiles: [], suggest: [], runs: [], errors: [],
-  sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: "" };
+  sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: "", mtime: null, isNew: false, comments: 0 };
 const RULE_RE = /^[A-Za-z][\w-]*(\(.*\))?$/s;
 const pname = (p) => (p || "").split("/").pop().replace(/\.json$/, "");
 const profOf = (role) => {
@@ -1158,7 +1158,7 @@ const working = (name) => {
   if (!name) return null;
   if (!F.prof[name]) {
     const p = F.profiles.find((x) => x.name === name) || { allow: [], deny: [], used_by: [], hatches: [] };
-    F.prof[name] = { allow: [...p.allow], deny: [...p.deny], used_by: p.used_by || [], dirty: false, mode: p.mode || "dontAsk" };
+    F.prof[name] = { allow: [...p.allow], deny: [...p.deny], used_by: p.used_by || [], dirty: false, mode: p.mode || "dontAsk", mtime: p.mtime ?? null };
   }
   return F.prof[name];
 };
@@ -1174,7 +1174,8 @@ async function openFlow(name, host) {
   $("detail").classList.add("open", "wide");
   select(null);
   $("dbody").innerHTML = `<h2>${esc(name || "New workflow")}</h2><p class="note">reading…</p>`;
-  Object.assign(F, { name: name || "", sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: host || F.host });
+  Object.assign(F, { name: name || "", sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: host || F.host,
+    mtime: null, isNew: !name, comments: 0 });
   if (!name) {
     const d = await api("/api/flow?name=new-workflow-draft");
     Object.assign(F, { raw: { name: "", description: "", host: F.host, cwd: "", timeout: "60min",
@@ -1186,7 +1187,7 @@ async function openFlow(name, host) {
   const d = await api(`/api/flow?name=${encodeURIComponent(name)}`);
   if (d.error) { $("dbody").innerHTML = `<h2>${esc(name)}</h2><p class="warn">${esc(d.error)}</p>`; return; }
   Object.assign(F, { raw: d.spec || {}, header: d.header || "", read: d.read || {}, errors: d.errors || [],
-    profiles: d.profiles || [], suggest: d.suggest || [], runs: d.runs || [] });
+    profiles: d.profiles || [], suggest: d.suggest || [], runs: d.runs || [], mtime: d.mtime ?? null, comments: d.body_comments || 0 });
   if (!F.raw.steps) F.raw.steps = [];
   F.run = F.runs.length ? F.runs[0].run : "";
   drawFlow();
@@ -1313,7 +1314,9 @@ function drawFlow() {
   const title = F.name || F.raw.name || "New workflow";
   $("dbody").innerHTML = `<h2>${esc(title)}</h2>` +
     `<div class="fbar"><button id="flowsave"${F.dirty ? "" : " disabled"}>Save workflow</button>` +
-    (F.dirty ? `<span class="dirty">unsaved changes</span>` : "") + `<button id="flowback">All jobs</button>` +
+    (F.dirty ? `<span class="dirty">unsaved changes</span>` : "") +
+    (F.comments ? `<span class="dirty" title="the header comment is kept">saving drops ${F.comments} comment${F.comments > 1 ? "s" : ""} below the header</span>` : "") +
+    `<button id="flowback">All jobs</button>` +
     (F.name ? `<span class="note">start it: <code>/flow-${esc(F.name)}${F.raw.args ? " " + esc(F.raw.args) : ""}</code> or <code>sj job run ${esc(F.name)}</code></span>` : "") + `</div>` +
     (F.msg ? `<p class="${F.msg.startsWith("✓") ? "note" : "warn"}">${esc(F.msg)}</p>` : "") +
     (F.errors.length ? `<p class="warn">${F.errors.map(esc).join("<br>")}</p>` : "") +
@@ -1350,22 +1353,26 @@ function wireFlow() {
     F.perm = await api("/api/flow/perm", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: F.name, command: cmd, rules: w ? { allow: w.allow, deny: w.deny } : undefined }) });
     $("permout").innerHTML = permHtml(); };
-  const saveProfile = async (as) => {
-    const body = { name: as, profile: { permissions: { defaultMode: w.mode || "dontAsk", allow: w.allow, deny: w.deny } } };
-    const d = await api("/api/flow/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    return d; };
+  // Only allow and deny travel: the engine keeps the rest of the file. A copy is created, never
+  // written over an existing profile, and starts from the original's file.
+  const saveProfile = async (as, copy) => {
+    const body = { name: as, profile: { permissions: { allow: w.allow, deny: w.deny } },
+      ...(copy ? { new: true, from: name } : { mtime: w.mtime }) };
+    return api("/api/flow/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); };
   if ($("profsave")) $("profsave").onclick = async () => {
     const others = (w.used_by || []).filter((x) => x !== F.name);
     if (others.length && !$("profsave").dataset.sure) { $("profsave").dataset.sure = "1";
       $("profsave").textContent = `Change it for ${others.length + 1} jobs`; return; }
     const d = await saveProfile(name);
-    F.msg = d.error ? d.error : `✓ ${d.said || "saved"}`; if (!d.error) w.dirty = false; drawFlow(); };
+    F.msg = d.error ? d.error : `✓ ${d.said || "saved"}`; if (!d.error) { w.dirty = false; w.mtime = d.mtime ?? null; } drawFlow(); };
   if ($("profcopygo")) $("profcopygo").onclick = async () => {
     const as = $("profcopy").value.trim();
-    const d = await saveProfile(as);
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(as)) { F.msg = `"${as}" is not a name (a-z, 0-9, -)`; return drawFlow(); }
+    const d = await saveProfile(as, true);
     if (d.error) { F.msg = d.error; return drawFlow(); }
-    F.profiles.push({ name: as, allow: [...w.allow], deny: [...w.deny], used_by: [], hatches: [] });
-    F.prof[as] = { ...w, used_by: [], dirty: false }; w.dirty = false;
+    F.profiles.push({ name: as, allow: [...w.allow], deny: [...w.deny], used_by: [], hatches: [], mtime: d.mtime ?? null });
+    F.prof[as] = { ...w, used_by: [], dirty: false, mtime: d.mtime ?? null };
+    delete F.prof[name];   // the edits went into the copy; the original is as saved
     const path = `profiles/${as}.json`;
     if (F.sel === "trigger") F.raw.profile = path; else step(role).profile = path;
     F.dirty = true; F.msg = `✓ copied as ${as}; save the workflow to use it`; drawFlow(); };
@@ -1375,7 +1382,7 @@ function wireFlow() {
     const name = F.name || F.raw.name || "";
     const spec = { ...F.raw, name };
     const d = await api("/api/flow/save", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, spec, header: F.header }) });
+      body: JSON.stringify({ name, spec, header: F.header, ...(F.isNew ? { new: true } : { mtime: F.mtime }) }) });
     if (d.error) { F.msg = d.error; return drawFlow(); }
     await openFlow(name, F.host); F.msg = `✓ ${d.said || "saved"}`; drawFlow(); };
 }

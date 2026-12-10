@@ -866,10 +866,16 @@ def flow_write(kind: str, body: dict) -> dict:
     name = body.get("name")
     if not isinstance(name, str) or not NAME_RE.match(name):
         return {"error": "not a name (a-z, 0-9, -)"}
+    mt = body.get("mtime")
+    guard = (["--new"] if body.get("new") is True else []) + \
+        (["--if-mtime", mt] if isinstance(mt, str) and mt.isdigit() else [])   # ns, as a string: too big for a JS number
     if kind == "save":
-        rc, out, err = flow_cli(["save", name], {"spec": body.get("spec"), "header": body.get("header") or ""})
+        rc, out, err = flow_cli(["save", name, *guard], {"spec": body.get("spec"), "header": body.get("header") or ""})
     elif kind == "profile":
-        rc, out, err = flow_cli(["profile-save", name], body.get("profile"))
+        base = body.get("from")
+        if base is not None and (not isinstance(base, str) or not NAME_RE.match(base)):
+            return {"error": "not a profile name (a-z, 0-9, -)"}
+        rc, out, err = flow_cli(["profile-save", name, *guard, *(["--from", base] if base else [])], body.get("profile"))
     else:
         cmd = body.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
@@ -882,7 +888,10 @@ def flow_write(kind: str, body: dict) -> dict:
                 return json.loads(out)
             except ValueError:
                 return {"error": "the engine's answer did not parse"}
-    return {"ok": True, "said": out.strip()} if rc == 0 else {"error": err or "not saved"}
+    if rc:
+        return {"error": err or "not saved"}
+    o = out.strip()
+    return {"ok": True, "said": "saved", "mtime": o if o.isdigit() else None}
 
 
 def suggest(st: "State", path: str) -> list[str]:

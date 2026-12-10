@@ -509,6 +509,13 @@ assert_eq "would this run: by the profile" denied "$(fp /api/flow/perm '{"name":
 assert_eq "  …or by the rules on the page, not saved yet" refused "$(fp /api/flow/perm '{"name":"wf","command":"git diff","rules":{"allow":[],"deny":[]}}' | jq -r '.parts[0].verdict')"
 assert_eq "a profile save" true "$(fp /api/flow/profile '{"name":"p","profile":{"permissions":{"allow":["Read"],"deny":[]}}}' | jq -r .ok)"
 assert_eq "  …lands" Read "$(jq -r '.permissions.allow[0]' "$SCRUBJAY_DATA/jobs/profiles/p.json")"
+assert_contains "a new workflow never replaces a spec" "$(fp /api/flow/save "$(jq -c '. + {new: true}' <<<"$spec")" | jq -r .error)" "exists already"
+assert_contains "a save from a stale page is refused" "$(fp /api/flow/save "$(jq -c '. + {mtime: "1"}' <<<"$spec")" | jq -r .error)" "changed on disk"
+mt="$(fp /api/flow/save "$spec" | jq -r .mtime)"
+assert_eq "  …a save answers the mtime the next one sends" true "$(fp /api/flow/save "$(jq -c --arg m "$mt" '. + {mtime: $m}' <<<"$spec")" | jq -r .ok)"
+assert_contains "a copy never replaces a profile" "$(fp /api/flow/profile '{"name":"p","new":true,"from":"p","profile":{"permissions":{"allow":[]}}}' | jq -r .error)" "exists already"
+assert_contains "  …and copies from a name, not a path" "$(fp /api/flow/profile '{"name":"p2","new":true,"from":"../p","profile":{"permissions":{"allow":[]}}}' | jq -r .error)" "not a profile name"
+assert_eq "  …a copy" true "$(fp /api/flow/profile '{"name":"p2","new":true,"from":"p","profile":{"permissions":{"allow":["Grep"]}}}' | jq -r .ok)"
 
 section "when a session was at work: from its raw transcript, or not at all"
 assert_eq "a silence splits it into bursts" 2 "$(g "$P" bursts | jq length)"

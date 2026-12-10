@@ -485,12 +485,15 @@ cmd_edit() {  # cmd_edit <sub> …
   case "$sub" in
     show) local n="${1:?usage: sj job edit show <name>}"; valid_name "$n"
           python3 "$FE" bundle "$jd/$n.toml" "$(sj_runs_dir)" ;;
-    save) local n="${1:?usage: sj job edit save <name> < spec.json}"; valid_name "$n"; mkdir -p "$jd"
-          python3 "$FE" save "$jd/$n.toml" || exit 2
+    save) local n="${1:?usage: sj job edit save <name> [--new] [--if-mtime N] < spec.json}"; shift; valid_name "$n"; mkdir -p "$jd"
+          python3 "$FE" save "$jd/$n.toml" "$@" || exit 2
           sj_data_push "jobs: $n (workflow editor)" >/dev/null 2>&1 &
           say "saved $(sj_pretty_path "$jd/$n.toml")" ;;
-    profile-save) local p="${1:?usage: sj job edit profile-save <profile> < profile.json}"; valid_name "$p"
-          mkdir -p "$jd/profiles"; python3 "$FE" profile-save "$jd/profiles/$p.json" || exit 2
+    profile-save) local p="${1:?usage: sj job edit profile-save <profile> [--new] [--from <profile>] [--if-mtime N] < profile.json}" a; shift; valid_name "$p"
+          local -a xs=()   # --from takes a profile's name, not a path
+          while [ $# -gt 0 ]; do a="$1"; shift
+            if [ "$a" = --from ]; then valid_name "${1-}"; xs+=(--from "$jd/profiles/$1.json"); shift; else xs+=("$a"); fi; done
+          mkdir -p "$jd/profiles"; python3 "$FE" profile-save "$jd/profiles/$p.json" "${xs[@]+"${xs[@]}"}" || exit 2
           sj_data_push "jobs: profile $p (workflow editor)" >/dev/null 2>&1 &
           say "saved $(sj_pretty_path "$jd/profiles/$p.json")" ;;
     perm) local n="${1:?usage: sj job edit perm <name> <command> [--rules -]}" c="${2:?a command}" s prof cwd; shift 2; valid_name "$n"

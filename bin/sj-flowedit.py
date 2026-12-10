@@ -6,9 +6,10 @@
 profiles, so no GUI (the /sjview page now, a desktop app later) holds logic of its own.
 
   sj-flowedit.py raw <spec.toml>                       the spec as written (not expanded), as JSON
-  sj-flowedit.py save <spec.toml>                      JSON on stdin -> the TOML, checked first
+  sj-flowedit.py save <spec.toml> [--new] [--if-mtime N]   JSON on stdin -> the TOML, checked first
   sj-flowedit.py profile <profile.json> <jobs-dir>     its rules, the jobs that use it, escape hatches
-  sj-flowedit.py profile-save <profile.json>           JSON on stdin -> the profile, checked first
+  sj-flowedit.py profile-save <profile.json> [--new] [--from P] [--if-mtime N]
+                                                       its allow/deny from stdin; the rest of the file stays
   sj-flowedit.py perm <command> [--profile P] [--cwd D]  would this run, part by part, and why
   sj-flowedit.py suggest <record.run>...               rules that would have allowed what runs were refused
   sj-flowedit.py bundle <spec.toml> <runs-dir>         all the editor shows for one workflow, in one read
@@ -81,9 +82,14 @@ def raw(path: Path) -> dict:
     return {"spec": tomllib.loads(text), "header": header(text)}
 
 
+KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+TQ = ('"' * 3, "'" * 3)   # the two kinds of TOML multi-line string
+
+
 def _str(v: str) -> str:
-    if "\n" in v and "'''" not in v:
-        return "'''\n" + v + "'''" if not v.endswith("\n") else "'''\n" + v + "'''"
+    plain = not any(ord(c) < 32 and c not in "\n\t" for c in v)
+    if "\n" in v and TQ[1] not in v and plain:  # a multi-line literal: what you see is the value
+        return TQ[1] + "\n" + v + TQ[1]
     return json.dumps(v, ensure_ascii=False)  # a JSON string is a TOML basic string
 
 
@@ -101,6 +107,9 @@ def _val(v) -> str:
 
 def _table(d: dict, order: list[str]) -> list[str]:
     keys = [k for k in order if k in d] + sorted(k for k in d if k not in order)
+    for k in keys:
+        if not KEY.match(str(k)):
+            raise ValueError(f"'{k}' is not a key")
     return [f"{k} = {_val(d[k])}" for k in keys if d[k] is not None and d[k] != "" and not isinstance(d[k], dict)]
 
 
@@ -112,6 +121,19 @@ def to_toml(spec: dict, head: str = "") -> str:
     for st in spec.get("steps") or []:
         lines += ["", "[[steps]]"] + _table(st, STEP_ORDER)
     return "\n".join(lines) + "\n"
+
+
+def body_comments(text: str) -> int:
+    """Comments below the header: a save cannot keep them (the standard library writes no TOML)."""
+    n, multi = 0, False
+    for line in text.splitlines()[len(header(text).splitlines()):]:
+        odd = any(line.count(q) % 2 for q in TQ)
+        if multi or odd:
+            multi = multi != odd
+            continue
+        bare = re.sub(r'"(?:\\.|[^"\\])*"|' + r"'[^']*'", "", line)
+        n += "#" in bare
+    return n
 
 
 def _anchored(spec: dict, jobs_dir: Path) -> dict:
@@ -127,37 +149,60 @@ def _anchored(spec: dict, jobs_dir: Path) -> dict:
     return out
 
 
-def save(path: Path, spec: dict, head: str | None = None) -> list[str]:
-    """Write <spec> as <path>, but only if the runner reads it: the same check as `sj job show`."""
-    if not isinstance(spec, dict):
-        return ["not a spec"]
-    if head is None:
-        head = header(path.read_text()) if path.exists() else ""
-    try:
-        text = to_toml(spec, head)
-    except ValueError as e:
-        return [str(e)]
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".toml", dir=path.parent)
+def _guard(path: Path, new: bool, if_mtime: int | None) -> list[str]:
+    """Create only what is new; update only what has not changed since it was read (a sync's pull)."""
+    if new and path.exists():
+        return [f"'{path.stem}' exists already: open it to change it, or pick another name"]
+    if if_mtime is not None and path.exists() and path.stat().st_mtime_ns != if_mtime:
+        return [f"'{path.stem}' changed on disk since you opened it (a sync?): reload, then edit again"]
+    return []
+
+
+def _write(path: Path, text: str, like: Path | None = None) -> None:
+    """Atomically, keeping the file's mode (or <like>'s, or the umask's for a new one). The temp file
+    sits next to the target for the rename, and only for that instant."""
+    src = path if path.exists() else like if like and like.exists() else None
+    if src:
+        mode = src.stat().st_mode & 0o777
+    else:
+        um = os.umask(0)
+        os.umask(um)
+        mode = 0o666 & ~um
+    fd, tmp = tempfile.mkstemp(prefix=".sj-edit-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
-        probe = Path(tmp).with_name(path.name + ".check")  # sj-job.py wants name = file name
-        probe = path.parent / f".check-{os.getpid()}" / path.name
-        probe.parent.mkdir(exist_ok=True)
-        probe.write_text(to_toml(_anchored(spec, path.parent)))
-        try:
-            _, errs = _sj_job().spec(probe)
-        finally:
-            probe.unlink(missing_ok=True)
-            probe.parent.rmdir()
-        if errs:
-            return errs
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
-        tmp = ""
-        return []
-    finally:
-        if tmp:
-            Path(tmp).unlink(missing_ok=True)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save(path: Path, spec: dict, head: str | None = None, new: bool = False, if_mtime: int | None = None) -> list[str]:
+    """Write <spec> as <path>, but only the exact text the runner reads (`sj job show`'s check)."""
+    if not isinstance(spec, dict):
+        return ["not a spec"]
+    errs = _guard(path, new, if_mtime)
+    if errs:
+        return errs
+    if head is None:
+        head = header(path.read_text()) if path.exists() else ""
+    if any(line.strip() and not line.startswith("#") for line in head.splitlines()):
+        return ["the header holds only comment lines (each starting with #)"]
+    try:
+        text = to_toml(spec, head)
+        check = to_toml(_anchored(spec, path.parent), head)
+    except ValueError as e:
+        return [str(e)]
+    with tempfile.TemporaryDirectory() as d:   # outside the data repo: a push never sees it
+        probe = Path(d) / path.name                # sj-job.py wants name = file name
+        probe.write_text(check)
+        _, errs = _sj_job().spec(probe)
+    if errs:
+        return errs
+    _write(path, text)
+    return []
 
 
 # ---- profiles ----
@@ -166,6 +211,11 @@ def _rules(obj: dict) -> tuple[list[str], list[str]]:
     p = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else obj
     good = lambda xs: [x for x in xs if isinstance(x, str)] if isinstance(xs, list) else []  # noqa: E731
     return good(p.get("allow")), good(p.get("deny"))
+
+
+def _ask(obj: dict) -> list[str]:
+    p = obj.get("permissions") if isinstance(obj.get("permissions"), dict) else obj
+    return [x for x in p.get("ask", []) if isinstance(x, str)] if isinstance(p.get("ask"), list) else []
 
 
 def _read_json(path: Path) -> dict:
@@ -222,12 +272,16 @@ def users(jobs_dir: Path, profile: Path) -> list[str]:
 def profile_info(path: Path, jobs_dir: Path) -> dict:
     obj = _read_json(path)
     allow, deny = _rules(obj)
-    return {"file": str(path), "name": path.stem, "allow": allow, "deny": deny,
+    return {"file": str(path), "name": path.stem, "allow": allow, "deny": deny, "ask": _ask(obj),
+            "mtime": str(path.stat().st_mtime_ns) if path.exists() else None,   # a string: ns overflow a JS number
             "mode": (obj.get("permissions") or {}).get("defaultMode", "") if isinstance(obj.get("permissions"), dict) else "",
             "used_by": users(jobs_dir, path), "hatches": hatches(allow)}
 
 
-def profile_save(path: Path, obj: dict) -> list[str]:
+def profile_save(path: Path, obj: dict, new: bool = False, base: Path | None = None,
+                 if_mtime: int | None = None) -> list[str]:
+    """Set a profile's allow and deny lists. Everything else in the file (defaultMode, ask, env,
+    additionalDirectories, hooks …) stays; a new profile starts as a copy of <base>, if given."""
     if not isinstance(obj, dict):
         return ["not a profile"]
     p = obj.get("permissions")
@@ -242,13 +296,17 @@ def profile_save(path: Path, obj: dict) -> list[str]:
             for r in v:
                 if _split_rule(r)[0] is None:
                     errs.append(f"permissions.{k}: '{r}' is not a rule (Tool or Tool(argument))")
+    errs = errs or _guard(path, new, if_mtime)
     if errs:
         return errs
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".json", dir=path.parent)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(obj, fh, indent=2)
-        fh.write("\n")
-    os.replace(tmp, path)
+    start = path if path.exists() else base
+    out = _read_json(start) if start and start.exists() else {}
+    perms = out.get("permissions") if isinstance(out.get("permissions"), dict) else {}
+    if not out:
+        perms["defaultMode"] = p.get("defaultMode", "dontAsk")
+    perms["allow"], perms["deny"] = list(p.get("allow", [])), list(p.get("deny", []))
+    out["permissions"] = perms
+    _write(path, json.dumps(out, indent=2) + "\n", like=base)
     return []
 
 
@@ -328,16 +386,19 @@ def effective(profile: Path | None, cwd: Path | None, rules: dict | None = None)
     if cwd:
         srcs += [("project settings", cwd / ".claude" / "settings.json"),
                  ("project local settings", cwd / ".claude" / "settings.local.json")]
-    allow, deny = [], []
+    allow, deny, ask = [], [], []
     if rules is not None:
         a, d = _rules(rules)
         allow += [(r, "profile") for r in a]
         deny += [(r, "profile") for r in d]
+        ask += [(r, "profile") for r in _ask(_read_json(profile))] if profile else []   # not edited here
     for label, p in srcs:
-        a, d = _rules(_read_json(p)) if p.is_file() else ([], [])
+        obj = _read_json(p) if p.is_file() else {}
+        a, d = _rules(obj)
         allow += [(r, label) for r in a]
         deny += [(r, label) for r in d]
-    return {"allow": allow, "deny": deny}
+        ask += [(r, label) for r in _ask(obj)]
+    return {"allow": allow, "deny": deny, "ask": ask}
 
 
 def notes(part: str, cwd: Path | None) -> list[str]:
@@ -371,6 +432,8 @@ def check(command: str, eff: dict, cwd: Path | None = None) -> dict:
             r.update(verdict="refused", why="command substitution is always asked, so dontAsk refuses it")
         elif (d := next((x for x in eff["deny"] if _matches(x[0], t, a)), None)):
             r.update(verdict="denied", why=f"denied by {d[0]} ({d[1]})", rule=d[0])
+        elif (k := next((x for x in eff.get("ask", []) if _matches(x[0], t, a)), None)):
+            r.update(verdict="refused", why=f"{k[0]} ({k[1]}) asks, and dontAsk refuses what would be asked", rule=k[0])
         elif (al := next((x for x in eff["allow"] if _matches(x[0], t, a)), None)):
             r.update(verdict="allowed", why=f"allowed by {al[0]} ({al[1]})", rule=al[0])
         else:
@@ -436,6 +499,8 @@ def bundle(path: Path, runs_dir: Path, last: int = 5) -> dict:
             out.update(raw(path))
         except ValueError as e:
             out.update(spec={}, header="", errors=[str(e)])
+        out["mtime"] = str(path.stat().st_mtime_ns)
+        out["body_comments"] = body_comments(path.read_text())
         read, errs = _sj_job().spec(path)
         out["read"] = read
         out["errors"] = out.get("errors", []) + errs
@@ -505,8 +570,13 @@ def main(argv: list[str]) -> int:
         except ValueError:
             return _die(["not JSON"])
         spec = body.get("spec", body) if isinstance(body, dict) else body
-        errs = save(Path(argv[1]), spec, body.get("header") if isinstance(body, dict) and "spec" in body else None)
-        return _die(errs) if errs else 0
+        mt = opt("--if-mtime")
+        errs = save(Path(argv[1]), spec, body.get("header") if isinstance(body, dict) and "spec" in body else None,
+                    new="--new" in argv, if_mtime=int(mt) if mt and mt.isdigit() else None)
+        if errs:
+            return _die(errs)
+        print(Path(argv[1]).stat().st_mtime_ns)   # what the next save's --if-mtime compares against
+        return 0
     if cmd == "profile" and len(argv) >= 3:
         print(json.dumps(profile_info(Path(argv[1]), Path(argv[2]))))
         return 0
@@ -515,8 +585,13 @@ def main(argv: list[str]) -> int:
             obj = json.load(sys.stdin)
         except ValueError:
             return _die(["not JSON"])
-        errs = profile_save(Path(argv[1]), obj)
-        return _die(errs) if errs else 0
+        mt, base = opt("--if-mtime"), opt("--from")
+        errs = profile_save(Path(argv[1]), obj, new="--new" in argv, base=Path(base) if base else None,
+                            if_mtime=int(mt) if mt and mt.isdigit() else None)
+        if errs:
+            return _die(errs)
+        print(Path(argv[1]).stat().st_mtime_ns)
+        return 0
     if cmd == "strip":
         try:
             print(strip(json.load(sys.stdin)))

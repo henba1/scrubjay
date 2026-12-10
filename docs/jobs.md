@@ -238,8 +238,11 @@ The record's `flow` holds every step, reply, decision and verdict.
 - **Timeline:** a run's events as lanes (coordinator, task agent, decider, review, you), or the flow in
   general before the first run.
 
-It writes the same TOML and JSON as your editor would: a header comment is kept, a spec that the runner
-would refuse is not saved, and a save is committed and pushed like any data-repo change. The page holds
+It writes the TOML and JSON your editor would, with two limits: only the comment block at the top survives
+a save (the page says how many others it would drop), and a profile save changes only `allow` and `deny`,
+keeping the rest of the file. A spec the runner would refuse is not saved; a new workflow or a copied
+profile never replaces an existing file; a file changed on disk since you opened it (a sync's pull) is
+not overwritten. A save is committed and pushed like any data-repo change. The page holds
 no logic of its own: reading, checking and writing are `sj job edit show|save|profile-save|perm`
 (`bin/sj-flowedit.py`), so any other front end, such as a desktop app, gets the same.
 
