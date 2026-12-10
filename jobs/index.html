@@ -713,6 +713,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Workflows">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-claude-code-flow-name" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From Claude Code: /flow-&lt;name&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1137,6 +1154,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Workflows">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-claude-code-flow-name" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From Claude Code: /flow-&lt;name&gt;
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1200,11 +1234,14 @@ machine. Each spec names the <strong>one host</strong> that runs it, and every o
 <a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="n">notify</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"{cwd}/scripts/job-notify.sh"</span><span class="w">   </span><span class="c1"># gets the run record on stdin, after every run (default below)</span>
 <a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">on_failure</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/incident-report daily-report"</span><span class="w"> </span><span class="c1"># a fresh session after a failed or timed-out run</span>
 <a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">                            </span><span class="c1"># false: install skips it</span>
-<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>
-<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="k">[[turns]]</span><span class="w">                                 </span><span class="c1"># optional follow-ups, same session (--resume)</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="n">prompt</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"Check what you made against the brief, and fix what does not match."</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="n">args</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;pr number&gt;"</span><span class="w">                   </span><span class="c1"># what a run takes: fills {{args}} in the prompts</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="k">[[turns]]</span><span class="w">                                 </span><span class="c1"># optional follow-ups, same session (--resume)</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="n">prompt</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="s2">"Check what you made against the brief, and fix what does not match."</span>
 </code></pre></div>
-<p><code>~</code> and <code>{cwd}</code> expand. A spec that does not read is refused with every problem named
+<p><code>~</code> and <code>{cwd}</code> expand. <code>{{args}}</code> in a prompt (the job's, a turn's, a step's) becomes the run's
+arguments, <code>sj job run &lt;name&gt; -- &lt;args&gt;</code>, and is empty without them; <code>pre</code>, <code>notify</code> and <code>on_failure</code>
+never get them, since they are shell. A spec that does not read is refused with every problem named
 (<code>sj job show &lt;name&gt;</code>). Unknown keys count as problems.</p>
 <h2 id="what-a-run-does">What a run does<a class="headerlink" href="#what-a-run-does" title="Permanent link">&para;</a></h2>
 <ol>
@@ -1386,6 +1423,19 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
   anyway?</em> A task agent left waiting for you is no longer stopped when idle.</li>
 </ul>
 <p>The record's <code>flow</code> holds every step, reply, decision and verdict.</p>
+<h3 id="from-claude-code-flow-name">From Claude Code: <code>/flow-&lt;name&gt;</code><a class="headerlink" href="#from-claude-code-flow-name" title="Permanent link">&para;</a></h3>
+<p>Every workflow this host runs gets a slash command, so typing <code>/flow-</code> lists them with their
+<code>description</code>, and <code>args</code> as the hint. <code>/flow-review-pr 166</code> starts the run in the background, like
+<code>/sjjob run</code>, with <code>166</code> as <code>{{args}}</code>. The commands are written by each sync (<code>sj job skills</code>, called from
+<code>claude-sync.sh</code>) to <code>~/.scrubjay/run/skills/</code> and linked into <code>~/.claude/skills/</code>, so a new or deleted
+spec shows up at the next session start. Only you can start one: Claude never loads them on its own
+(<code>disable-model-invocation</code>), because loading one starts an unattended run. The command itself is one
+fixed <code>sj job run --detach &lt;name&gt;</code>, the only tool the skill allows; Claude adds your arguments as one
+quoted word, so a <code>#</code> or a <code>'</code> in them reaches the prompt as typed.</p>
+<p><code>/sjflow &lt;what you want done&gt;</code> goes from words to a workflow. If one fits, it gives you the
+<code>/flow-&lt;name&gt; &lt;args&gt;</code> line to type. If none does, it drafts a spec with no <code>when</code>, plus a profile copied
+from a template (<code>read-only</code>, <code>repo-pr</code>, <code>web-research</code>, in the app's <code>skeleton/data/jobs/profiles/</code>) and
+narrowed, and checks it with <code>sj job show</code>. It never starts a run.</p>
 <h2 id="later">Later<a class="headerlink" href="#later" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Usage windows.</strong> Plan limits come in rolling 5-hour windows. With <code>when = "next-window"</code>, a

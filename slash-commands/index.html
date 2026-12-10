@@ -1126,6 +1126,16 @@ injects it directly with no tool call at all.</p>
 <td><strong>Scheduled agent runs.</strong> With no argument it shows how each job's last run went (<code>status</code>), and <code>log &lt;name&gt;</code> shows a run's record: its reason, its last reply and the tool calls its profile denied. <code>run &lt;name&gt;</code> starts one now, and <code>--dry-run</code> prints the exact command instead. See <a href="../jobs/">Jobs</a>.</td>
 </tr>
 <tr>
+<td><code>/sjflow &lt;what you want done&gt;</code></td>
+<td><code>bin/sj-job.sh flows</code></td>
+<td><strong>From words to a workflow.</strong> Names the workflow that fits and the <code>/flow-&lt;name&gt; &lt;args&gt;</code> line to type, or drafts a new one (spec + profile from a template) for you to check. It never starts a run. See <a href="../jobs/">Jobs</a>.</td>
+</tr>
+<tr>
+<td><code>/flow-&lt;name&gt; [args]</code></td>
+<td><code>bin/sj-job.sh slash run</code></td>
+<td><strong>One per workflow</strong>, generated at each sync with its description, so <code>/flow-</code> lists them. Starts that workflow in the background. Only you can start it.</td>
+</tr>
+<tr>
 <td><code>/sjctl [ls\|read\|wait\|send\|interrupt\|run\|stop] …</code></td>
 <td><code>bin/sj.sh ctl</code></td>
 <td><strong>Steer another agent on this machine</strong>, by session id: read its screen, wait for its turn to end, send it a prompt (only while it is idle, under the hc keeper), interrupt, start or stop one. It never answers a permission prompt. See <a href="../keep-alive/#agents-steering-agents-sj-ctl">Agents steering agents</a>.</td>
