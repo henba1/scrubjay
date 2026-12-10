@@ -246,6 +246,7 @@ fresh; bspec '' 'prompt = "p"\nmax_turns = 1'
 reply 1 "STATUS: question table or list?"
 echo "ANSWER: a table" > "$S/decide"
 assert_eq "max_turns reached: escalated" 10 "$(flow)"
+check "  …without asking the decider first" test ! -s "$S/claude.calls"
 assert_contains "  …as a budget hit" "$(res reason)" "budget hit, max_turns = 1 reached"
 check "  …nothing more was sent" bash -c '! grep -q "^send" "$1"' _ "$S/ctl.calls"
 assert_contains "  …the agent stopped, and how to go on" "$(res reason)" "was stopped: sj resume 11111111"

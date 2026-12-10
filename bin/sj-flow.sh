@@ -122,7 +122,8 @@ collision_check() {
 # ci — the PR's checks once none is pending, or after CIWAIT s: "" when all passed or there are none,
 # else what the person should know before merging ("CI fails: test; still running: coverage")
 ci() {
-  local end=$(( $(date +%s) + $(cap "$CIWAIT") )) j fail pend
+  local w; w="$(cap "$CIWAIT")"
+  local end=$(( $(date +%s) + w )) j fail pend
   while :; do
     j="$(cd "$TCWD" 2>/dev/null && sj_timeout 60 "$GH" pr checks "$PR" --json name,bucket 2>&1)"
     if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$j"; then
@@ -132,7 +133,7 @@ ci() {
     fail="$(jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | join(", ")' <<<"$j")"
     pend="$(jq -r '[.[] | select(.bucket == "pending") | .name] | unique | join(", ")' <<<"$j")"
     [ -n "$pend" ] && [ "$(date +%s)" -lt "$end" ] && { sleep "${SJ_FLOW_CI_POLL:-30}"; continue; }
-    printf '%s' "${fail:+CI fails: $fail}${fail:+${pend:+; }}${pend:+still running after ${CIWAIT}s: $pend}"
+    printf '%s' "${fail:+CI fails: $fail}${fail:+${pend:+; }}${pend:+still running after ${w}s: $pend}"
     return 0
   done
 }
@@ -181,6 +182,7 @@ until_done() {
         case "$st" in collision*) ev coordinator decision "ESCALATE: a collision is the owner's"
                                   hand_over; result escalated "the task agent asks: $st" ;; esac
         [ "$asked" -le "$MAXQ" ] || { hand_over; result escalated "question $asked, more than $MAXQ: $st"; }
+        spend   # max_turns already reached: no decision is worth asking for
         d="$(decide "$st")"; ev coordinator decision "$d"
         spend time
         case "$d" in
