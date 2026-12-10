@@ -36,12 +36,15 @@ pre     = ["git -C {cwd} pull --ff-only"] # run first, in cwd; one failing fails
 notify  = "{cwd}/scripts/job-notify.sh"   # gets the run record on stdin, after every run (default below)
 on_failure = "/incident-report daily-report" # a fresh session after a failed or timed-out run
 enabled = true                            # false: install skips it
+args    = "<pr number>"                   # what a run takes: fills {{args}} in the prompts
 
 [[turns]]                                 # optional follow-ups, same session (--resume)
 prompt  = "Check what you made against the brief, and fix what does not match."
 ```
 
-`~` and `{cwd}` expand. A spec that does not read is refused with every problem named
+`~` and `{cwd}` expand. `{{args}}` in a prompt (the job's, a turn's, a step's) becomes the run's
+arguments, `sj job run <name> -- <args>`, and is empty without them; `pre`, `notify` and `on_failure`
+never get them, since they are shell. A spec that does not read is refused with every problem named
 (`sj job show <name>`). Unknown keys count as problems.
 
 ## What a run does
@@ -206,6 +209,20 @@ prompt = "Review this pull request against the task."
   anyway?* A task agent left waiting for you is no longer stopped when idle.
 
 The record's `flow` holds every step, reply, decision and verdict.
+
+### From Claude Code: `/flow-<name>`
+
+Every workflow this host runs gets a slash command, so typing `/flow-` lists them with their
+`description`, and `args` as the hint. `/flow-review-pr 166` starts the run in the background, like
+`/sjjob run`, with `166` as `{{args}}`. The commands are written by each sync (`sj job skills`, called from
+`claude-sync.sh`) to `~/.scrubjay/run/skills/` and linked into `~/.claude/skills/`, so a new or deleted
+spec shows up at the next session start. Only you can start one: Claude never loads them on its own
+(`disable-model-invocation`), because loading one starts an unattended run.
+
+`/sjflow <what you want done>` goes from words to a workflow. If one fits, it gives you the
+`/flow-<name> <args>` line to type. If none does, it drafts a spec with no `when`, plus a profile copied
+from a template (`read-only`, `repo-pr`, `web-research`, in the app's `skeleton/data/jobs/profiles/`) and
+narrowed, and checks it with `sj job show`. It never starts a run.
 
 ## Later
 

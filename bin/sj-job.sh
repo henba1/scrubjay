@@ -7,9 +7,12 @@
 #
 #   usage: sj job list                         every job, the host that runs it, when
 #          sj job show <name>                  the spec as read, and the command a run would start
-#          sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach]
+#          sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach] [-- <args>]
 #                                              one run now, on this host (the job's own host only);
-#                                              --detach: in the background, outliving the caller
+#                                              --detach: in the background, outliving the caller;
+#                                              <args> fill {{args}} in its prompts
+#          sj job skills <dir>                 a /flow-<name> skill per workflow here (claude-sync)
+#          sj job flows                        this host's workflows with their args and description
 #          sj job status [<name>]              the last run of each job here, and the next one
 #          sj job log <name> [<run-id>]        a run's record (the latest by default)
 #          sj job install [--dry-run]          systemd user timers for this host's jobs; prunes ours
@@ -183,10 +186,12 @@ cmd_show() {
 
 # ---- run ----------------------------------------------------------------------------------------
 cmd_run() {
-  local n="" trigger=manual dry=0 detach=0
+  local n="" trigger=manual dry=0 detach=0 args=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --trigger) trigger="${2:?}"; shift 2 ;;
+      --args)    args="${2-}"; shift 2 ;;
+      --)        shift; args="$*"; break ;;   # the rest is the run's arguments ({{args}})
       --dry-run) dry=1; shift ;;
       --detach)  detach=1; shift ;;
       -*) die "unknown option '$1'" 2 ;;
@@ -195,7 +200,7 @@ cmd_run() {
   done
   [ -n "$n" ] || die "usage: sj job run <name> [--trigger manual|schedule] [--dry-run]" 2
   case "$trigger" in manual|schedule) ;; *) die "trigger is manual or schedule" 2 ;; esac
-  local s; s="$(sj_job_get "$n")" || exit $?
+  local s; s="$(sj_job_get "$n" "$args")" || exit $?
   local here host cwd tsec; here="$(sj_host)"; host="$(jf "$s" .host)"; cwd="$(jf "$s" .cwd)"; tsec="$(jf "$s" .timeout_s)"
   [ "$host" = "$here" ] || die "'$n' runs on $host, not here ($here)" 3
   [ "$(jf "$s" .harness)" = claude ] || die "only claude jobs run for now" 2
@@ -203,8 +208,8 @@ cmd_run() {
   # From a session (/sjjob run): the run outlives it, in its own session, with none of its env.
   if [ "$detach" = 1 ] && [ "$dry" = 0 ]; then
     local log; log="$(sj_runs_dir)/$n/detached.log"; mkdir -p "${log%/*}"
-    if sj_has setsid; then setsid bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" >> "$log" 2>&1 </dev/null &
-    else nohup bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" >> "$log" 2>&1 </dev/null & fi
+    if sj_has setsid; then setsid bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" --args "$args" >> "$log" 2>&1 </dev/null &
+    else nohup bash "${BASH_SOURCE[0]}" run "$n" --trigger "$trigger" --args "$args" >> "$log" 2>&1 </dev/null & fi
     say "started $n in the background (pid $!); how it goes: sj job status $n, sj job log $n"
     return 0
   fi
@@ -467,6 +472,51 @@ cmd_remove() {
   run_or_echo "$SYSTEMCTL" --user daemon-reload
 }
 
+# A /flow-<name> skill per workflow: Claude Code's / menu lists them with their description, so the
+# menu is the picker. Only you start one (disable-model-invocation): loading it runs the command, and a
+# model that loaded it on its own would start an unattended run. Machine-local, written by claude-sync.
+flow_skill() {  # flow_skill <spec-json> <name> — the SKILL.md text
+  local s="$1" n="$2" desc hint
+  desc="$(jf "$s" .description)"; hint="$(jf "$s" .args)"
+  printf -- '---\nname: flow-%s\ndescription: %s\n' "$n" "$(jq -n --arg d "workflow: ${desc:-$n}" '$d')"
+  [ -n "$hint" ] && printf 'argument-hint: %s\n' "$(jq -n --arg h "$hint" '$h')"
+  printf 'disable-model-invocation: true\nallowed-tools: Bash(bash:*), Bash(echo:*)\n---\n'
+  printf '!`bash %s slash run %s -- $ARGUMENTS </dev/null 2>&1; echo "exit: $?"`\n\n' "$(q "$APP/bin/sj-job.sh")" "$n"
+  cat <<EOF
+The user started the scrubjay workflow **$n**. The command above already ran: the run started in the
+background, detached from this session. Show its output as it is, then one line on how to follow it:
+\`/sjjob status $n\` or \`/sjjob log $n\`; its result also arrives as a push. Do not start it again,
+and do none of the workflow's work yourself.
+EOF
+}
+
+cmd_flows() {  # cmd_flows — what /sjflow routes to and drafts with: this host's workflows, where specs go
+  local n s here; here="$(sj_host)"
+  printf 'host: %s\napp: %s\njobs: %s\ntemplates: %s\n\n' "$here" "$APP" "$(sj_jobs_dir)" "$APP/skeleton/data/jobs/profiles"
+  for n in $(job_names); do
+    s="$(sj_job_get "$n" 2>/dev/null)" || continue
+    [ "$(jf "$s" '.steps | length')" -gt 0 ] && [ "$(jf "$s" .host)" = "$here" ] || continue
+    printf '/flow-%s %s\n    %s\n' "$n" "$(jf "$s" .args)" "$(jf "$s" .description)"
+  done
+}
+
+cmd_skills() {  # cmd_skills <dir> — a flow-<name>/SKILL.md for each workflow this host runs; stale ones go
+  local out="${1:?usage: sj job skills <dir>}" here f n s d keep=" "
+  here="$(sj_host)"; mkdir -p "$out" || return 1
+  for f in "$(sj_jobs_dir)"/*.toml; do
+    [ -f "$f" ] || continue; n="$(basename "$f" .toml)"
+    s="$(sj_job_get "$n" 2>/dev/null)" || continue
+    [ "$(jf "$s" '.steps | length')" -gt 0 ] && [ "$(jf "$s" .host)" = "$here" ] || continue
+    keep="$keep$n "; d="$out/flow-$n"; mkdir -p "$d"
+    flow_skill "$s" "$n" > "$d/SKILL.md.tmp" && mv -f "$d/SKILL.md.tmp" "$d/SKILL.md"
+  done
+  for d in "$out"/flow-*/; do
+    d="${d%/}"; [ -d "$d" ] || continue; n="${d##*/flow-}"
+    case "$keep" in *" $n "*) ;; *) rm -f "$d/SKILL.md"; rmdir "$d" 2>/dev/null ;; esac
+  done
+  return 0
+}
+
 cmd_toggle() {  # cmd_toggle enable|disable <name>
   local n="${2:?usage: sj job $1 <name>}" u; u="$(unit_name "$n")"
   [ -f "$UNIT_DIR/$u.timer" ] || die "no timer for $n here: sj job install first"
@@ -487,12 +537,14 @@ case "$cmd" in
   install)  cmd_install "$@" ;;
   remove)   cmd_remove "$@" ;;
   enable|disable) cmd_toggle "$cmd" "$@" ;;
+  skills)   cmd_skills "$@" ;;
+  flows)    cmd_flows ;;
   # /sjjob passes its arguments as they are: nothing is status, and a run never blocks the session.
   slash)    case "${1:-}" in
               '') cmd_status ;;
-              run) shift; case " $* " in *" --dry-run "*) cmd_run "$@" ;; *) cmd_run "$@" --detach ;; esac ;;
+              run) shift; case " $* " in *" --dry-run "*) cmd_run "$@" ;; *) cmd_run --detach "$@" ;; esac ;;
               *) exec bash "${BASH_SOURCE[0]}" "$@" ;;
             esac ;;
   help|-h|--help|'') usage ;;
-  *) die "unknown command '$cmd' (list, show, run, status, log, install, remove, enable, disable)" 2 ;;
+  *) die "unknown command '$cmd' (list, show, run, status, log, install, remove, enable, disable, skills, flows)" 2 ;;
 esac

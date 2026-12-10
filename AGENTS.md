@@ -120,7 +120,8 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   stream-json). A run is `claude -p --permission-mode dontAsk` with the job's settings profile, under a
   per-job lock and timeout; its record (`.run`, never `.json`) is relayed to `<host>/jobs/<job>/`. The
   catalogue row carries `job=/run=/trigger=` (`sj_log_row`). Timers are systemd user units from
-  `sj job install`. Shown under Jobs in `/sjview` (`/api/jobs`). Docs: `docs/jobs.md`. Tests:
+  `sj job install`. Shown under Jobs in `/sjview` (`/api/jobs`). Each workflow gets a `/flow-<name>`
+  skill (`sj job skills`, from `claude-sync.sh`; `{{args}}` in its prompts). Docs: `docs/jobs.md`. Tests:
   `tests/test_jobs.sh`.
 - `bin/sj-moves.sh` — the moves ledger (`<data>/moves/<host>.tsv`): where a path went after a session
   recorded it. Applied at read time by the viewer, told to a resumed agent by `hooks/sync-session.sh`,

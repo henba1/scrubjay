@@ -266,7 +266,10 @@ link_files "$CLAUDE_DIR/commands" "app + data commands" "$APP/commands" "$DATA/c
 # this is where new work gets authored — an unsynced skills dir is the same drift the commands link
 # was added to stop. Cross-harness by design: the opencode adapter links the same source into its
 # own dir, so neither harness depends on the other's.
-link_dirs "$CLAUDE_DIR/skills" "data skills" "$DATA/claude-md/skills"
+# Workflows get a generated /flow-<name> each (bin/sj-job.sh skills), machine-local; data wins a clash.
+FLOWS="$(sj_progress_dir)/skills"
+bash "$APP/bin/sj-job.sh" skills "$FLOWS" >/dev/null 2>&1 || true
+link_dirs "$CLAUDE_DIR/skills" "data skills + workflows" "$FLOWS" "$DATA/claude-md/skills"
 
 # output styles: plain .md files, the same per-file shape as commands.
 link_files "$CLAUDE_DIR/output-styles" "data output styles" "$DATA/claude-md/output-styles"
