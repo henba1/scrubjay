@@ -218,4 +218,13 @@ chmod +x "$SANDBOX/stubbin/envhc"
 assert_eq "agent variables stripped, the rest kept" "CLAUDE_CONFIG_DIR KEEP_ME" \
   "$(CLAUDECODE=1 CLAUDE_PID=7 CLAUDE_CODE_SESSION_ID=s CLAUDE_CODE_MESSAGING_SOCKET=/x KEEP_ME=1 SJ_HC_BIN="$SANDBOX/stubbin/envhc" sj_hc ls)"
 
+section "a core hc starts gets the login shell, not cron's /bin/sh"
+printf '#!/usr/bin/env bash\nprintf %%s "$SHELL"\n' > "$SANDBOX/stubbin/shellhc"
+chmod +x "$SANDBOX/stubbin/shellhc"
+want="$(sj_login_shell)"
+if command -v getent >/dev/null 2>&1; then
+  assert_eq "login shell from passwd" "$(getent passwd "$(id -un)" | cut -d: -f7)" "$want"
+fi
+assert_eq "SHELL=/bin/sh replaced" "$want" "$(SHELL=/bin/sh SJ_HC_BIN="$SANDBOX/stubbin/shellhc" sj_hc ls)"
+
 finish
