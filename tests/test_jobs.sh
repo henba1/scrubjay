@@ -322,6 +322,9 @@ assert_eq "pre keeps it literal"    "echo {{args}} > $SANDBOX/work/args.txt" "$(
 assert_eq "the hint is in the spec" "<pr>" "$(jq -r .args <<<"$spec")"
 assert_eq "no arguments: empty"     "/check " "$(. "$APP/bin/lib.sh"; sj_job_get argjob | jq -r .prompt)"
 assert_contains "run -- <args> fills them" "$(bash "$J" run argjob --dry-run -- 42 more 2>&1)" '/check\ 42\ more'
+assert_contains "a # and a ' survive as arguments" "$(bash "$J" run argjob --dry-run -- "fix #7, don't merge" 2>&1)" "$(printf '%q' "/check fix #7, don't merge")"
+assert_contains "--args too" "$(bash "$J" run argjob --dry-run --args "a > b" 2>&1)" "$(printf '%q' "/check a > b")"
+assert_contains "--dry-run inside the arguments is an argument" "$(bash "$J" slash run argjob --dry-run -- explain --dry-run 2>&1)" '/check\ explain\ --dry-run'
 assert_contains "/sjjob run passes them, behind --detach" "$(bash "$J" slash run argjob --dry-run -- 42 2>&1)" '/check\ 42'
 
 section "skills: a /flow-<name> for each workflow here, only you start it"
@@ -347,7 +350,10 @@ assert_contains "named"                  "$sk" "name: flow-wf"
 assert_contains "the description, for the / menu" "$sk" 'description: "workflow: review a PR: read-only"'
 assert_contains "the args as its hint"   "$sk" 'argument-hint: "<pr number>"'
 assert_contains "never started by the model" "$sk" "disable-model-invocation: true"
-assert_contains "it starts the run with the arguments" "$sk" "slash run wf -- \$ARGUMENTS"
+assert_contains "it starts the run, detached" "$sk" "sj-job.sh run --detach wf"
+assert_contains "  …and may run only that" "$sk" "allowed-tools: Bash(bash "
+check "  …the arguments are never pasted into a shell line" bash -c '! grep -q "^!\`" <<<"$1"' _ "$sk"
+assert_contains "  …the model quotes them as one word" "$sk" "one single-quoted shell word"
 out="$(bash "$J" flows)"
 assert_contains "flows: where specs go"  "$out" "jobs: $jobs"
 assert_contains "  …the templates"       "$out" "skeleton/data/jobs/profiles"

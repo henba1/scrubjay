@@ -226,7 +226,9 @@ Every workflow this host runs gets a slash command, so typing `/flow-` lists the
 `/sjjob run`, with `166` as `{{args}}`. The commands are written by each sync (`sj job skills`, called from
 `claude-sync.sh`) to `~/.scrubjay/run/skills/` and linked into `~/.claude/skills/`, so a new or deleted
 spec shows up at the next session start. Only you can start one: Claude never loads them on its own
-(`disable-model-invocation`), because loading one starts an unattended run.
+(`disable-model-invocation`), because loading one starts an unattended run. The command itself is one
+fixed `sj job run --detach <name>`, the only tool the skill allows; Claude adds your arguments as one
+quoted word, so a `#` or a `'` in them reaches the prompt as typed.
 
 `/sjflow <what you want done>` goes from words to a workflow. If one fits, it gives you the
 `/flow-<name> <args>` line to type. If none does, it drafts a spec with no `when`, plus a profile copied

@@ -7,7 +7,7 @@
 #
 #   usage: sj job list                         every job, the host that runs it, when
 #          sj job show <name>                  the spec as read, and the command a run would start
-#          sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach] [-- <args>]
+#          sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach] [--args <text> | -- <args>]
 #                                              one run now, on this host (the job's own host only);
 #                                              --detach: in the background, outliving the caller;
 #                                              <args> fill {{args}} in its prompts
@@ -198,7 +198,7 @@ cmd_run() {
       *) n="$1"; shift ;;
     esac
   done
-  [ -n "$n" ] || die "usage: sj job run <name> [--trigger manual|schedule] [--dry-run]" 2
+  [ -n "$n" ] || die "usage: sj job run <name> [--trigger manual|schedule] [--dry-run] [--detach] [--args <text> | -- <args>]" 2
   case "$trigger" in manual|schedule) ;; *) die "trigger is manual or schedule" 2 ;; esac
   local s; s="$(sj_job_get "$n" "$args")" || exit $?
   local here host cwd tsec; here="$(sj_host)"; host="$(jf "$s" .host)"; cwd="$(jf "$s" .cwd)"; tsec="$(jf "$s" .timeout_s)"
@@ -476,17 +476,27 @@ cmd_remove() {
 # menu is the picker. Only you start one (disable-model-invocation): loading it runs the command, and a
 # model that loaded it on its own would start an unattended run. Machine-local, written by claude-sync.
 flow_skill() {  # flow_skill <spec-json> <name> — the SKILL.md text
-  local s="$1" n="$2" desc hint
+  local s="$1" n="$2" desc hint run
   desc="$(jf "$s" .description)"; hint="$(jf "$s" .args)"
+  run="bash $(q "$APP/bin/sj-job.sh") run --detach $n"
   printf -- '---\nname: flow-%s\ndescription: %s\n' "$n" "$(jq -n --arg d "workflow: ${desc:-$n}" '$d')"
   [ -n "$hint" ] && printf 'argument-hint: %s\n' "$(jq -n --arg h "$hint" '$h')"
-  printf 'disable-model-invocation: true\nallowed-tools: Bash(bash:*), Bash(echo:*)\n---\n'
-  printf '!`bash %s slash run %s -- $ARGUMENTS </dev/null 2>&1; echo "exit: $?"`\n\n' "$(q "$APP/bin/sj-job.sh")" "$n"
+  printf 'disable-model-invocation: true\nallowed-tools: Bash(%s:*)\n---\n' "$run"
+  # The arguments never go into a `!` line: Claude Code pastes them in as text, so a # or a ' would
+  # cut or break the shell line. The model quotes them as one word instead.
   cat <<EOF
-The user started the scrubjay workflow **$n**. The command above already ran: the run started in the
-background, detached from this session. Show its output as it is, then one line on how to follow it:
-\`/sjjob status $n\` or \`/sjjob log $n\`; its result also arrives as a push. Do not start it again,
-and do none of the workflow's work yourself.
+The user started the scrubjay workflow **$n**. Its arguments, as typed: <args>\$ARGUMENTS</args>
+
+Start it with exactly one Bash call and nothing else:
+
+    $run
+
+If the arguments are not empty, append \` -- \` and the arguments as one single-quoted shell word,
+each \`'\` inside written as \`'\\''\`. For example: \`$run -- 'fix #166, don'\\''t merge'\`.
+
+The run starts in the background, detached from this session. Show the command's output as it is,
+then one line on how to follow it: \`/sjjob status $n\` or \`/sjjob log $n\`; its result also arrives
+as a push. Do not start it again, and do none of the workflow's work yourself.
 EOF
 }
 
@@ -542,7 +552,9 @@ case "$cmd" in
   # /sjjob passes its arguments as they are: nothing is status, and a run never blocks the session.
   slash)    case "${1:-}" in
               '') cmd_status ;;
-              run) shift; case " $* " in *" --dry-run "*) cmd_run "$@" ;; *) cmd_run --detach "$@" ;; esac ;;
+              run) shift; dry=0   # --dry-run counts only before --, not inside the run's arguments
+                   for a in "$@"; do [ "$a" = -- ] && break; [ "$a" = --dry-run ] && dry=1; done
+                   if [ "$dry" = 1 ]; then cmd_run "$@"; else cmd_run --detach "$@"; fi ;;
               *) exec bash "${BASH_SOURCE[0]}" "$@" ;;
             esac ;;
   help|-h|--help|'') usage ;;
