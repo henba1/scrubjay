@@ -717,6 +717,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#the-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The editor
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#from-claude-code-flow-name" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1158,6 +1169,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#the-editor" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The editor
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#from-claude-code-flow-name" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1423,6 +1445,31 @@ coordinates them; <code>sj job run &lt;name&gt;</code> starts one, and a job wit
   anyway?</em> A task agent left waiting for you is no longer stopped when idle.</li>
 </ul>
 <p>The record's <code>flow</code> holds every step, reply, decision and verdict.</p>
+<h3 id="the-editor">The editor<a class="headerlink" href="#the-editor" title="Permanent link">&para;</a></h3>
+<p><code>/sjview</code> → <strong>Jobs</strong> → <strong>Open workflow</strong> (or <strong>New workflow</strong>) edits a workflow without touching TOML:</p>
+<ul>
+<li><strong>Steps:</strong> the workflow as a strip of cards: trigger, task agent, review, you, with the decider under
+  the task. A card opens its fields: the trigger holds the job's (folder, host, <code>when</code>, budget, <code>args</code>),
+  the task agent its prompt, skill, model, tools, <code>max_turns</code> and worktree, the review its prompt and
+  extra tools. The decider and coordinator are fixed; only <code>coordinator_model</code> and <code>escalate</code> change.</li>
+<li><strong>Tools:</strong> the profile of the selected agent, as rules you add, remove or move between allowed and
+  denied. A profile other jobs use says so, and saving it asks whether to change it for all of them;
+  <strong>Copy for this workflow</strong> makes it this one's own instead. Rules that get around a deny (an
+  interpreter, a shell, curl to any URL) are marked. <strong>Refused in recent runs</strong> lists the rules the last
+  runs would have needed, to allow with one click. <strong>Would this run?</strong> checks a command line against
+  the profile you are editing, merged with your settings and the project's, and says for each part of
+  a chain which rule decided, or what Claude Code checks beyond the rules (a path outside the folder,
+  a variable).</li>
+<li><strong>Timeline:</strong> a run's events as lanes (coordinator, task agent, decider, review, you), or the flow in
+  general before the first run.</li>
+</ul>
+<p>It writes the TOML and JSON your editor would, with two limits: only the comment block at the top survives
+a save (the page says how many others it would drop), and a profile save changes only <code>allow</code> and <code>deny</code>,
+keeping the rest of the file. A spec the runner would refuse is not saved; a new workflow or a copied
+profile never replaces an existing file; a file changed on disk since you opened it (a sync's pull) is
+not overwritten. A save is committed and pushed like any data-repo change. The page holds
+no logic of its own: reading, checking and writing are <code>sj job edit show|save|profile-save|perm</code>
+(<code>bin/sj-flowedit.py</code>), so any other front end, such as a desktop app, gets the same.</p>
 <h3 id="from-claude-code-flow-name">From Claude Code: <code>/flow-&lt;name&gt;</code><a class="headerlink" href="#from-claude-code-flow-name" title="Permanent link">&para;</a></h3>
 <p>Every workflow this host runs gets a slash command, so typing <code>/flow-</code> lists them with their
 <code>description</code>, and <code>args</code> as the hint. <code>/flow-review-pr 166</code> starts the run in the background, like
