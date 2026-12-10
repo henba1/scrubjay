@@ -24,7 +24,7 @@ HARNESSES = {"claude"}                      # v1: the runner builds claude -p co
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 MODES = {"dontAsk", "acceptEdits", "plan", "manual"}   # never bypassPermissions or auto
 ROLES = ("task", "review")                   # a workflow's steps (bin/sj-flow.sh); the coordinator is the runner
-STEP_KEYS = {"id", "role", "prompt", "model", "worktree", "timeout"}
+STEP_KEYS = {"id", "role", "prompt", "skill", "model", "profile", "worktree", "max_turns", "timeout"}
 UNITS = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "hr": 3600}
 
 
@@ -84,12 +84,15 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     exp = lambda v: re.sub(r"^~(?=/|$)", home, v) if isinstance(v, str) else v  # noqa: E731
     cwd = exp(s.get("cwd", ""))
     sub = lambda v: exp(v).replace("{cwd}", cwd) if isinstance(v, str) else v  # noqa: E731
-    profile = s.get("profile", "")
-    if profile:
-        p = Path(exp(profile))
-        profile = str(p if p.is_absolute() else path.parent / p)
-        if not Path(profile).is_file():
-            errs.append(f"profile '{s.get('profile')}' not found ({profile})")
+    def resolve(prof: str, where: str) -> str:  # a settings profile: absolute, or beside the spec
+        if not prof:
+            return ""
+        p = Path(exp(prof))
+        p = p if p.is_absolute() else path.parent / p
+        if not p.is_file():
+            errs.append(f"{where}profile '{prof}' not found ({p})")
+        return str(p)
+    profile = resolve(s.get("profile", ""), "")
     pre = s.get("pre", [])
     if not (isinstance(pre, list) and all(isinstance(x, str) for x in pre)):
         errs.append("'pre' is a list of commands")
@@ -109,22 +112,33 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         role = st.get("role", "")
         if role not in ROLES:
             errs.append(f"{where}: role '{role}': one of {', '.join(ROLES)}")
-        if not isinstance(st.get("prompt"), str) or not st["prompt"].strip():
-            errs.append(f"{where}: 'prompt' is required")
+        has = lambda k: isinstance(st.get(k), str) and st[k].strip()  # noqa: E731
+        if not has("prompt") and not has("skill"):
+            errs.append(f"{where}: 'prompt' or 'skill' is required")
         for k in st:
             if k not in STEP_KEYS:
                 errs.append(f"{where}: unknown key '{k}'")
-        for k in ("id", "model", "prompt"):
+        for k in ("id", "model", "prompt", "skill", "profile"):
             if k in st and not isinstance(st[k], str):
                 errs.append(f"{where}: '{k}' must be a string")
         if "worktree" in st and not isinstance(st["worktree"], bool):
             errs.append(f"{where}: 'worktree' must be true or false")
+        mt = st.get("max_turns", 0)
+        if "max_turns" in st and (role != "task" or isinstance(mt, bool) or not isinstance(mt, int) or mt < 1):
+            errs.append(f"{where}: 'max_turns' is a whole number of replies, on the task step only")
+            mt = 0
+        skill = st.get("skill", "") if isinstance(st.get("skill"), str) else ""
+        prompt = st.get("prompt", "") if isinstance(st.get("prompt"), str) else ""
+        if skill:  # a skill is a slash command; the prompt, if any, is its argument
+            prompt = f"/{skill.strip().lstrip('/')}" + (f" {prompt}" if prompt.strip() else "")
         stt = st.get("timeout", timeout)
         ssec = seconds(stt) if isinstance(stt, (str, int)) and not isinstance(stt, bool) else None
         if not ssec:
             errs.append(f"{where}: timeout '{stt}': a number with s, min or h")
-        steps.append({"id": st.get("id") or f"{role}{i + 1}", "role": role, "prompt": sub(st.get("prompt", "")),
-                      "model": st.get("model", ""), "worktree": st.get("worktree", False) is True,
+        sprof = resolve(st.get("profile", ""), f"{where}: ") if isinstance(st.get("profile"), str) else ""
+        steps.append({"id": st.get("id") or f"{role}{i + 1}", "role": role, "prompt": sub(prompt),
+                      "model": st.get("model", ""), "profile": sprof or (profile if role == "task" else ""),  # a review never inherits the job's
+                      "worktree": st.get("worktree", False) is True, "max_turns": mt,
                       "timeout_s": ssec or 0})
     roles = [x["role"] for x in steps]
     if steps and (roles.count("task") != 1 or roles[0] != "task" or roles.count("review") > 1):

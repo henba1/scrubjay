@@ -20,7 +20,7 @@ characters will do), never by tmux pane. From a session you drive it with the sa
 | `sj ctl reply <sid> [--wait S] [--since T]` | until its turn ends, then that reply (exit 3: a permission prompt; 4: still working) |
 | `sj ctl send <sid> [--wait S] -- <text>` | a prompt, only while it is idle at its prompt (hc keeper) |
 | `sj ctl interrupt <sid>` | its stop key (hc keeper) |
-| `sj ctl run [--cwd DIR] [--model M] [--worktree] [--wait S] -- <prompt>` | a task agent starting on that prompt (on model M if given): stopped and cleaned up once done (idle 30 min, or you are gone); `--worktree` gives it its own git worktree, `--wait` returns its last reply and stops it |
+| `sj ctl run [--cwd DIR] [--model M] [--settings FILE] [--permission-mode MODE] [--worktree] [--wait S] -- <prompt>` | a task agent starting on that prompt (on model M, with a settings profile, if given; never `bypassPermissions`): stopped and cleaned up once done (idle 30 min, or you are gone); `--worktree` gives it its own git worktree, `--wait` returns its last reply and stops it |
 | `sj ctl claim <branch> [--cwd DIR]` | before any push: exit 0 when the branch is free or this task's own; 5 and its owner when another agent, task or pull request has it. Refused: don't push, ask |
 | `sj stop <sid>` | screen saved, session published, process stopped — never a working or attached one |
 

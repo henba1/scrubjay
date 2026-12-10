@@ -171,12 +171,16 @@ cwd = "~/code/intel_platform"
 coordinator_model = "claude-sonnet-5-5"   # decides the task agent's questions
 max_rounds = 2                            # review rounds before the person decides
 escalate = ["publishing a release"]       # added to the list below
+timeout = "60min"                         # the whole run's budget
 
 [[steps]]
 role = "task"
 worktree = true
 timeout = "30min"                         # per turn
-prompt = "/readme check"
+max_turns = 6                             # replies, before the person decides
+profile = "profiles/readme.json"          # its settings; the rest is denied (permission_mode)
+skill = "readme"                          # = prompt "/readme check"
+prompt = "check"
 
 [[steps]]
 role = "review"
@@ -185,8 +189,10 @@ prompt = "Review this pull request against the task."
 ```
 
 - **Task:** a kept task agent (`sj ctl run`), so it can be watched and steered. It runs on the step's
-  `model`, else the job's. Its prompt ends with the
-  working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
+  `model` and `profile`, else the job's. With a profile, it runs in the job's `permission_mode`
+  (default `dontAsk`): what neither the profile nor your settings allow is denied, so it never stops at a prompt.
+  Without one, it has your usual permissions and a prompt escalates the run. `skill` is a slash
+  command; `prompt` is then its argument. The coordinator and the reviewer see only that `/skill args` line, not the skill's text: say in `prompt` what done looks like. Its prompt ends with the working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
   `STATUS: question <q>` or `STATUS: blocked <why>`, after the URL of any pull request it made.
 - **Questions:** a short `claude -p` answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
@@ -197,8 +203,11 @@ prompt = "Review this pull request against the task."
   branch, pushing tags, `--all` / `--mirror` and `gh pr merge`. A collision always goes to you, never to
   the model. Before the review, the coordinator claims the pull request's branch for the task agent
   itself: a branch another agent works on or the task did not create ends the run as `escalated`.
-- **Review:** a fresh, read-only `claude -p` (the step's `model`, else the job's) that ends with `VERDICT: approve` or
-  `VERDICT: changes <what>`. Changes go back to the task agent.
+- **Review:** a fresh, read-only `claude -p` on the step's `model`, else the job's, that ends with `VERDICT: approve` or `VERDICT: changes <what>`. Changes go back to the task agent. It never inherits
+  the job's `profile`: only its own, which adds to its read-only tools.
+- **Budget:** the job's `timeout` covers the whole run: the review, the coordinator's decisions and
+  the CI wait get only what is left of it. The task step's `max_turns` caps its agent's replies. Over either, the task agent is stopped (interrupted first if it is working) and the run
+  escalates: *budget hit, max_turns = 6 reached*. `sj resume <sid>` goes on from where it stopped.
 - **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you
   like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?*, once
   the pull request's CI checks are done (up to `SCRUBJAY_FLOW_CI_WAIT`, 10 min). Failing checks, or ones
