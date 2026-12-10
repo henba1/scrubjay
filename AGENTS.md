@@ -138,7 +138,12 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
 - `view/` — the session map behind `/sjview`: `sj_view.py`, a stdlib-only local server built on
   sjmcp's readers; `artefacts.py`, which reads what a session changed (files, repos, PRs, commits)
   from its readable transcript; and `index.html`, its one self-contained page. Started and stopped by
-  `bin/sj-view.sh`; never left running. Its only writes are a line in the moves ledger or the project links. Tests: `tests/test_view.sh`.
+  `bin/sj-view.sh`; never left running. Its only writes are a line in the moves ledger or the project links,
+  and job specs and profiles through `sj job edit` (the workflow editor). Tests: `tests/test_view.sh`.
+- `bin/sj-flowedit.py` — the workflow editor's engine, behind `sj job edit`: a spec read as written and
+  written back (header kept, checked by `sj-job.py spec` first), profiles with who uses them and their
+  escape hatches, "would this command run?" against the merged rules, and the rules past runs were
+  refused. Every GUI calls it; none holds logic of its own. Tests: `tests/test_flowedit.sh`.
 - `sounds/` — `wood.wav`, the notification bell users point their terminal at (docs: day-to-day →
   Notifications), and `make-wood.py`, its source. Nothing runs the script.
 - `commands/` — the generic `/dc*` slash commands shipped with the app.
