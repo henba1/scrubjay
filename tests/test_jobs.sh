@@ -303,6 +303,67 @@ for _ in $(seq 50); do [ -s "$SANDBOX/notified.json" ] && break; sleep 0.2; done
 assert_eq "  …and the run happened" "ok" "$(jq -r .status "$SANDBOX/notified.json" 2>/dev/null)"
 assert_contains "a dry run stays in the foreground" "$(bash "$J" slash run daily --dry-run 2>&1)" "claude -p --session-id"
 
+section "arguments: {{args}} in the prompts, never in the shell parts"
+cat > "$jobs/argjob.toml" <<EOF
+name    = "argjob"
+host    = "testhost"
+cwd     = "$SANDBOX/work"
+timeout = "2min"
+args    = "<pr>"
+prompt  = "/check {{args}}"
+pre     = ["echo {{args}} > {cwd}/args.txt"]
+[[turns]]
+prompt  = "Again for {{args}}."
+EOF
+spec="$(. "$APP/bin/lib.sh"; sj_job_get argjob "#7 now")"
+assert_eq "the job's prompt"        "/check #7 now" "$(jq -r .prompt <<<"$spec")"
+assert_eq "a turn's prompt"         "Again for #7 now." "$(jq -r '.turns[0]' <<<"$spec")"
+assert_eq "pre keeps it literal"    "echo {{args}} > $SANDBOX/work/args.txt" "$(jq -r '.pre[0]' <<<"$spec")"
+assert_eq "the hint is in the spec" "<pr>" "$(jq -r .args <<<"$spec")"
+assert_eq "no arguments: empty"     "/check " "$(. "$APP/bin/lib.sh"; sj_job_get argjob | jq -r .prompt)"
+assert_contains "run -- <args> fills them" "$(bash "$J" run argjob --dry-run -- 42 more 2>&1)" '/check\ 42\ more'
+assert_contains "a # and a ' survive as arguments" "$(bash "$J" run argjob --dry-run -- "fix #7, don't merge" 2>&1)" "$(printf '%q' "/check fix #7, don't merge")"
+assert_contains "--args too" "$(bash "$J" run argjob --dry-run --args "a > b" 2>&1)" "$(printf '%q' "/check a > b")"
+assert_contains "--dry-run inside the arguments is an argument" "$(bash "$J" slash run argjob --dry-run -- explain --dry-run 2>&1)" '/check\ explain\ --dry-run'
+assert_contains "/sjjob run passes them, behind --detach" "$(bash "$J" slash run argjob --dry-run -- 42 2>&1)" '/check\ 42'
+
+section "skills: a /flow-<name> for each workflow here, only you start it"
+cat > "$jobs/wf.toml" <<EOF
+name = "wf"
+host = "testhost"
+cwd  = "$SANDBOX/work"
+description = "review a PR: read-only"
+args = "<pr number>"
+[[steps]]
+role = "task"
+prompt = "Review #{{args}}."
+EOF
+sed -e 's/^name = "wf"/name = "wf-away"/' -e 's/^host = "testhost"/host = "laptop"/' "$jobs/wf.toml" > "$jobs/wf-away.toml"
+F="$SANDBOX/flows"; mkdir -p "$F/flow-gone"; echo old > "$F/flow-gone/SKILL.md"
+bash "$J" skills "$F"
+check "a workflow gets one"              test -f "$F/flow-wf/SKILL.md"
+assert_no_file "a plain job does not"    "$F/flow-daily/SKILL.md"
+assert_no_file "another host's does not" "$F/flow-wf-away/SKILL.md"
+assert_no_file "a gone workflow's goes"  "$F/flow-gone/SKILL.md"
+sk="$(cat "$F/flow-wf/SKILL.md" 2>/dev/null)"
+assert_contains "named"                  "$sk" "name: flow-wf"
+assert_contains "the description, for the / menu" "$sk" 'description: "workflow: review a PR: read-only"'
+assert_contains "the args as its hint"   "$sk" 'argument-hint: "<pr number>"'
+assert_contains "never started by the model" "$sk" "disable-model-invocation: true"
+assert_contains "it starts the run, detached" "$sk" "sj-job.sh run --detach wf"
+assert_contains "  …and may run only that" "$sk" "allowed-tools: Bash(bash "
+check "  …the arguments are never pasted into a shell line" bash -c '! grep -q "^!\`" <<<"$1"' _ "$sk"
+assert_contains "  …the model quotes them as one word" "$sk" "one single-quoted shell word"
+out="$(bash "$J" flows)"
+assert_contains "flows: where specs go"  "$out" "jobs: $jobs"
+assert_contains "  …the templates"       "$out" "skeleton/data/jobs/profiles"
+assert_contains "  …this host's workflow, its args and description" "$out" "/flow-wf <pr number>"
+check "  …not another host's" bash -c '! grep -q flow-wf-away <<<"$1"' _ "$out"
+for t in read-only repo-pr web-research; do
+  check "template $t parses" jq -e .permissions.allow "$APP/skeleton/data/jobs/profiles/$t.json"
+done
+rm -f "$jobs/argjob.toml" "$jobs/wf.toml" "$jobs/wf-away.toml"
+
 section "the catalogue row of a job run"
 . "$APP/bin/lib.sh"
 log="$SANDBOX/log"; : > "$log"

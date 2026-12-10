@@ -36,12 +36,15 @@ pre     = ["git -C {cwd} pull --ff-only"] # run first, in cwd; one failing fails
 notify  = "{cwd}/scripts/job-notify.sh"   # gets the run record on stdin, after every run (default below)
 on_failure = "/incident-report daily-report" # a fresh session after a failed or timed-out run
 enabled = true                            # false: install skips it
+args    = "<pr number>"                   # what a run takes: fills {{args}} in the prompts
 
 [[turns]]                                 # optional follow-ups, same session (--resume)
 prompt  = "Check what you made against the brief, and fix what does not match."
 ```
 
-`~` and `{cwd}` expand. A spec that does not read is refused with every problem named
+`~` and `{cwd}` expand. `{{args}}` in a prompt (the job's, a turn's, a step's) becomes the run's
+arguments, `sj job run <name> -- <args>`, and is empty without them; `pre`, `notify` and `on_failure`
+never get them, since they are shell. A spec that does not read is refused with every problem named
 (`sj job show <name>`). Unknown keys count as problems.
 
 ## What a run does
@@ -171,12 +174,16 @@ cwd = "~/code/intel_platform"
 coordinator_model = "claude-sonnet-5-5"   # decides the task agent's questions
 max_rounds = 2                            # review rounds before the person decides
 escalate = ["publishing a release"]       # added to the list below
+timeout = "60min"                         # the whole run's budget
 
 [[steps]]
 role = "task"
 worktree = true
 timeout = "30min"                         # per turn
-prompt = "/readme check"
+max_turns = 6                             # replies, before the person decides
+profile = "profiles/readme.json"          # its settings; the rest is denied (permission_mode)
+skill = "readme"                          # = prompt "/readme check"
+prompt = "check"
 
 [[steps]]
 role = "review"
@@ -185,8 +192,10 @@ prompt = "Review this pull request against the task."
 ```
 
 - **Task:** a kept task agent (`sj ctl run`), so it can be watched and steered. It runs on the step's
-  `model`, else the job's. Its prompt ends with the
-  working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
+  `model` and `profile`, else the job's. With a profile, it runs in the job's `permission_mode`
+  (default `dontAsk`): what neither the profile nor your settings allow is denied, so it never stops at a prompt.
+  Without one, it has your usual permissions and a prompt escalates the run. `skill` is a slash
+  command; `prompt` is then its argument. The coordinator and the reviewer see only that `/skill args` line, not the skill's text: say in `prompt` what done looks like. Its prompt ends with the working rules: what it must never do itself, and that every reply ends with `STATUS: done`,
   `STATUS: question <q>` or `STATUS: blocked <why>`, after the URL of any pull request it made.
 - **Questions:** a short `claude -p` answers them, or escalates when the answer touches the list:
   merging, pushing to a branch the agent did not create, secrets, deleting, anything irreversible or
@@ -197,8 +206,11 @@ prompt = "Review this pull request against the task."
   branch, pushing tags, `--all` / `--mirror` and `gh pr merge`. A collision always goes to you, never to
   the model. Before the review, the coordinator claims the pull request's branch for the task agent
   itself: a branch another agent works on or the task did not create ends the run as `escalated`.
-- **Review:** a fresh, read-only `claude -p` (the step's `model`, else the job's) that ends with `VERDICT: approve` or
-  `VERDICT: changes <what>`. Changes go back to the task agent.
+- **Review:** a fresh, read-only `claude -p` on the step's `model`, else the job's, that ends with `VERDICT: approve` or `VERDICT: changes <what>`. Changes go back to the task agent. It never inherits
+  the job's `profile`: only its own, which adds to its read-only tools.
+- **Budget:** the job's `timeout` covers the whole run: the review, the coordinator's decisions and
+  the CI wait get only what is left of it. The task step's `max_turns` caps its agent's replies. Over either, the task agent is stopped (interrupted first if it is working) and the run
+  escalates: *budget hit, max_turns = 6 reached*. `sj resume <sid>` goes on from where it stopped.
 - **Escalated:** the run ends with status `escalated` and the question as its reason, pushed to you
   like any job result; `/sjdoctor` lists it. An approved review ends there too: *merge #N?*, once
   the pull request's CI checks are done (up to `SCRUBJAY_FLOW_CI_WAIT`, 10 min). Failing checks, or ones
@@ -230,6 +242,22 @@ It writes the same TOML and JSON as your editor would: a header comment is kept,
 would refuse is not saved, and a save is committed and pushed like any data-repo change. The page holds
 no logic of its own: reading, checking and writing are `sj job edit show|save|profile-save|perm`
 (`bin/sj-flowedit.py`), so any other front end, such as a desktop app, gets the same.
+
+### From Claude Code: `/flow-<name>`
+
+Every workflow this host runs gets a slash command, so typing `/flow-` lists them with their
+`description`, and `args` as the hint. `/flow-review-pr 166` starts the run in the background, like
+`/sjjob run`, with `166` as `{{args}}`. The commands are written by each sync (`sj job skills`, called from
+`claude-sync.sh`) to `~/.scrubjay/run/skills/` and linked into `~/.claude/skills/`, so a new or deleted
+spec shows up at the next session start. Only you can start one: Claude never loads them on its own
+(`disable-model-invocation`), because loading one starts an unattended run. The command itself is one
+fixed `sj job run --detach <name>`, the only tool the skill allows; Claude adds your arguments as one
+quoted word, so a `#` or a `'` in them reaches the prompt as typed.
+
+`/sjflow <what you want done>` goes from words to a workflow. If one fits, it gives you the
+`/flow-<name> <args>` line to type. If none does, it drafts a spec with no `when`, plus a profile copied
+from a template (`read-only`, `repo-pr`, `web-research`, in the app's `skeleton/data/jobs/profiles/`) and
+narrowed, and checks it with `sj job show`. It never starts a run.
 
 ## Later
 
