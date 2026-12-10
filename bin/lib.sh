@@ -1068,9 +1068,9 @@ sj_archive_copy() {  # sj_archive_copy <root> <relpath> <dst>
 # `.json`: the archive walkers would take a run record for a transcript.
 sj_jobs_dir() { local d; d="$(sj_data 2>/dev/null)" || return 1; printf '%s/jobs' "$d"; }
 sj_runs_dir() { printf '%s/jobs' "$(sj_progress_dir)"; }
-sj_job_get() {  # sj_job_get <name> — the spec as JSON (bin/sj-job.py spec); errors on stderr
+sj_job_get() {  # sj_job_get <name> [args] — the spec as JSON (bin/sj-job.py spec); errors on stderr
   local f; f="$(sj_jobs_dir)/$1.toml"
   case "$1" in ''|*/*|.*) echo "sj: '$1' is not a job name" >&2; return 2 ;; esac
   [ -f "$f" ] || { echo "sj: no job '$1' ($(sj_pretty_path "$f"))" >&2; return 1; }
-  python3 "$(sj_app)/bin/sj-job.py" spec "$f"
+  python3 "$(sj_app)/bin/sj-job.py" spec "$f" ${2:+--args "$2"}
 }

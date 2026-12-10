@@ -4,11 +4,12 @@
 
 """The parts of bin/sj-job.sh that want a real parser: job specs (TOML) and run records (JSON).
 
-  sj-job.py spec <file.toml>                 the spec, checked and expanded, as one JSON object
+  sj-job.py spec <file.toml> [--args TEXT]   the spec, checked and expanded, as one JSON object
   sj-job.py record <meta.json> <stream>      the run record: meta + what the stream-json says
 
 A spec is authored config in <data>/jobs/<name>.toml. Every path in it may start with ~, and
-`{cwd}` in pre/notify/turns/on_failure expands to the job's folder. Errors go to stderr, one per line, exit 2.
+`{cwd}` in pre/notify/turns/on_failure expands to the job's folder, and `{{args}}` in a prompt (the job's,
+a turn's, a step's) to the run's arguments: `args` in the spec is their hint, shown by /flow-<name>. Errors go to stderr, one per line, exit 2.
 Standard library only (tomllib: Python 3.11+).
 """
 from __future__ import annotations
@@ -46,7 +47,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
     s = dict(raw)
     # Every scalar has one type; a wrong one is named here, never a traceback further down.
     for k in ("name", "description", "host", "cwd", "harness", "model", "effort", "when", "prompt",
-              "profile", "permission_mode", "notify", "on_failure"):
+              "profile", "permission_mode", "notify", "on_failure", "args"):
         if k in s and not isinstance(s[k], str):
             errs.append(f"'{k}' must be a string")
             s.pop(k)
@@ -156,6 +157,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
         "steps": steps, "coordinator_model": s.get("coordinator_model", ""),
         "max_rounds": s.get("max_rounds", 2) if isinstance(s.get("max_rounds", 2), int) else 2,
         "escalate": [x for x in s.get("escalate", []) if isinstance(x, str)] if isinstance(s.get("escalate", []), list) else [],
+        "args": s.get("args", ""),
     }
     known = set(out) | {"profile"}
     for k in raw:
@@ -211,9 +213,22 @@ def record(meta: dict, stream: Path) -> dict:
     return rec
 
 
+def with_args(out: dict, args: str) -> dict:
+    """{{args}} in the prompts, never in pre/notify/on_failure: the arguments are text for the agent,
+    not shell."""
+    put = lambda v: v.replace("{{args}}", args) if isinstance(v, str) else v  # noqa: E731
+    out["prompt"] = put(out.get("prompt", ""))
+    out["turns"] = [put(t) for t in out.get("turns", [])]
+    for st in out.get("steps", []):
+        st["prompt"] = put(st.get("prompt", ""))
+    return out
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[0] == "spec":
+        args = argv[argv.index("--args") + 1] if "--args" in argv[2:-1] else ""
         out, errs = spec(Path(argv[1]))
+        out = with_args(out, args) if not errs else out
         if errs:
             for e in errs:
                 print(f"{Path(argv[1]).name}: {e}", file=sys.stderr)
