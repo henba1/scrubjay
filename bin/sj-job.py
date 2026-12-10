@@ -137,7 +137,7 @@ def spec(path: Path) -> tuple[dict, list[str]]:
             errs.append(f"{where}: timeout '{stt}': a number with s, min or h")
         sprof = resolve(st.get("profile", ""), f"{where}: ") if isinstance(st.get("profile"), str) else ""
         steps.append({"id": st.get("id") or f"{role}{i + 1}", "role": role, "prompt": sub(prompt),
-                      "model": st.get("model", ""), "profile": sprof or profile,
+                      "model": st.get("model", ""), "profile": sprof or (profile if role == "task" else ""),  # a review never inherits the job's
                       "worktree": st.get("worktree", False) is True, "max_turns": mt,
                       "timeout_s": ssec or 0})
     roles = [x["role"] for x in steps]

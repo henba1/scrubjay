@@ -14,7 +14,8 @@
 # and the PR's branch is claimed for the task agent before the review. The review is a fresh
 # read-only `claude -p` whose VERDICT line approves or sends changes back to the task agent, at most
 # max_rounds times. The task step's max_turns and the job's timeout are the run's budget: over either,
-# the task agent is stopped and the person asked. An approved PR's CI checks are awaited
+# the task agent is stopped and the person asked; the review, the decisions and the CI wait are capped
+# to what is left of it. An approved PR's CI checks are awaited
 # (SCRUBJAY_FLOW_CI_WAIT, default 600 s) and named in the merge question when they fail or still run.
 # What needs a person ends the run as `escalated`, with the question as its reason: bin/sj-job.sh
 # records it and the push asks it.
@@ -37,6 +38,10 @@ MAXQ="${SCRUBJAY_FLOW_MAX_QUESTIONS:-3}"
 CIWAIT="${SCRUBJAY_FLOW_CI_WAIT:-600}"
 
 jf() { jq -r "$1" "$SPEC"; }
+cap() {  # cap <seconds> — no more than what is left of the run's budget (at least 1)
+  local l=$(( DEADLINE - $(date +%s) )); [ "$l" -ge 1 ] || l=1
+  if [ "$1" -lt "$l" ]; then echo "$1"; else echo "$l"; fi
+}
 ev() {  # ev <step> <event> <text>
   jq -nc --arg step "$1" --arg event "$2" --arg text "$3" '{t: (now | todate), step: $step, event: $event, text: $text}' >> "$EV"
 }
@@ -81,7 +86,7 @@ Things only the owner decides: $ESCALATE. Escalate also when the answer is a jud
 intent that the task does not settle. Otherwise answer it yourself, decisively and briefly; you may read
 the repository to do so.
 Reply with exactly one line: ANSWER: <the answer> or ESCALATE: <why the owner must decide>." |
-    sj_timeout 300 "$CLAUDE" -p ${CMODEL:+--model "$CMODEL"} --permission-mode dontAsk \
+    sj_timeout "$(cap 300)" "$CLAUDE" -p ${CMODEL:+--model "$CMODEL"} --permission-mode dontAsk \
       --allowedTools Read Grep Glob 2>> "$WORK/stderr.log")"
   printf '%s\n' "$out" | grep -E '^(ANSWER|ESCALATE):' | tail -n 1
 }
@@ -95,7 +100,7 @@ $TASK_PROMPT
 
 Its pull request: $PR (read it with gh pr view / gh pr diff). Review only what the task asked for.
 End with exactly one last line: VERDICT: approve, or VERDICT: changes <what must change, concretely>." |
-    sj_timeout "$(jq -r '.steps[1].timeout_s' "$SPEC")" "$CLAUDE" -p \
+    sj_timeout "$(cap "$(jq -r '.steps[1].timeout_s' "$SPEC")")" "$CLAUDE" -p \
       ${RMODEL:+--model "$RMODEL"} ${RPROF:+--settings "$RPROF"} --permission-mode dontAsk \
       --allowedTools Read Grep Glob "Bash(gh pr view:*)" "Bash(gh pr diff:*)" "Bash(git diff:*)" "Bash(git log:*)" \
       2>> "$WORK/stderr.log")"
@@ -117,7 +122,7 @@ collision_check() {
 # ci — the PR's checks once none is pending, or after CIWAIT s: "" when all passed or there are none,
 # else what the person should know before merging ("CI fails: test; still running: coverage")
 ci() {
-  local end=$(( $(date +%s) + CIWAIT )) j fail pend
+  local end=$(( $(date +%s) + $(cap "$CIWAIT") )) j fail pend
   while :; do
     j="$(cd "$TCWD" 2>/dev/null && sj_timeout 60 "$GH" pr checks "$PR" --json name,bucket 2>&1)"
     if ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$j"; then
@@ -177,6 +182,7 @@ until_done() {
                                   hand_over; result escalated "the task agent asks: $st" ;; esac
         [ "$asked" -le "$MAXQ" ] || { hand_over; result escalated "question $asked, more than $MAXQ: $st"; }
         d="$(decide "$st")"; ev coordinator decision "$d"
+        spend time
         case "$d" in
           ANSWER:*) spend; SINCE="$(date +%s)"; "${CTL[@]}" send "$SID" -- "${d#ANSWER: }" >> "$WORK/flow.log" 2>&1 \
                       || { hand_over; result escalated "could not answer the task agent: $st"; } ;;
@@ -204,7 +210,8 @@ JOBT="$(jf .timeout)" DEADLINE=$(( $(date +%s) + $(jf '.timeout_s') ))   # the w
 PR="" SID="" NAME="" TCWD=""
 args=(run --porcelain --cwd "$(jf .cwd)")
 [ -n "$TMODEL" ] && args+=(--model "$TMODEL")
-# a profile: its settings, and the job's permission mode for the rest (dontAsk: denied, never asked)
+# a profile: its settings, merged with the user's, and the job's permission mode for what neither allows
+# (dontAsk: denied, never asked)
 TPROF="$(jf '.steps[0].profile // empty')"
 [ -n "$TPROF" ] && args+=(--settings "$TPROF" --permission-mode "$(jf .permission_mode)")
 [ "$(jf '.steps[0].worktree')" = true ] && args+=(--worktree)
@@ -223,6 +230,7 @@ round=1
 while :; do
   spend time
   v="$(review)"; ev review verdict "$v"
+  [ -n "$v" ] || spend time
   case "$v" in
     approve*) break ;;
     changes*)

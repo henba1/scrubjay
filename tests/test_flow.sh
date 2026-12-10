@@ -223,7 +223,7 @@ assert_contains "max_turns 0: refused" "$err" "whole number of replies"
 err="$(bspec '' 'prompt = "p"\nprofile = "nope.json"' 2>&1)"
 assert_contains "a missing step profile: named" "$err" "step 1: profile 'nope.json' not found"
 bspec 'profile = "task.json"' 'prompt = "p"' 'prompt = "r"'
-assert_eq "the job's profile is each step's default, beside the spec" "$B/task.json $B/task.json" "$(jq -r '[.steps[].profile] | join(" ")' "$SANDBOX/spec.json")"
+assert_eq "the job's profile is the task step's default, beside the spec; the review never inherits it" "$B/task.json," "$(jq -r '[.steps[].profile] | join(",")' "$SANDBOX/spec.json")"
 
 fresh; bspec 'permission_mode = "acceptEdits"' 'prompt = "p"\nprofile = "task.json"' 'prompt = "r"\nprofile = "task.json"'
 reply 1 "$PR
@@ -232,6 +232,13 @@ echo "VERDICT: approve" > "$S/verdicts/1"
 flow >/dev/null
 assert_contains "a profile: the task agent starts with its settings and the job's mode" "$(grep '^run' "$S/ctl.calls")" "--settings $B/task.json --permission-mode acceptEdits"
 assert_contains "  …the review gets its own" "$(cat "$S/claude.calls")" "--settings $B/task.json"
+fresh; bspec 'profile = "task.json"' 'prompt = "p"' 'prompt = "r"'
+reply 1 "$PR
+STATUS: done"
+echo "VERDICT: approve" > "$S/verdicts/1"
+flow >/dev/null
+assert_contains "a job's profile: the task agent gets it" "$(grep '^run' "$S/ctl.calls")" "--settings $B/task.json"
+check "  …the review does not: it stays read-only" bash -c '! grep -q -- "--settings" "$1"' _ "$S/claude.calls"
 fresh; spec 0; reply 1 "STATUS: done"; flow >/dev/null
 check "no profile: neither, as before" bash -c '! grep -qE -- "--settings|--permission-mode" <(grep "^run" "$1")' _ "$S/ctl.calls"
 
@@ -252,8 +259,8 @@ echo 2 > "$S/sleep"; reply 1 "STATUS: question table or list?"
 echo "ANSWER: a table" > "$S/decide"
 assert_eq "over the job's timeout: escalated" 10 "$(flow)"
 assert_contains "  …as a budget hit" "$(res reason)" "budget hit, the run is over its timeout of 1s"
-fresh; bspec 'timeout = "5s"' 'prompt = "p"\ntimeout = "30min"'   # 5 s: starting up must not use it all
-echo 6 > "$S/sleep"; echo 4 > "$S/rc/1"
+fresh; bspec 'timeout = "10s"' 'prompt = "p"\ntimeout = "30min"'   # 10 s: starting up must not use it all, even on a Pi
+echo 11 > "$S/sleep"; echo 4 > "$S/rc/1"
 flow >/dev/null
 assert_contains "still working at the deadline: a budget hit, not a turn timeout" "$(res reason)" "budget hit"
 assert_contains "  …interrupted before it is stopped" "$(grep -E '^(interrupt|stop)' "$S/ctl.calls" | cut -d' ' -f1 | tr '\n' ' ')" "interrupt stop"

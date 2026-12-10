@@ -584,7 +584,7 @@ usage: sj ctl ls                                  this machine's live agents: id
                                                   turn ends, then its last reply, and it is stopped.
                                                   --keep: no task, kept like any other agent.
                                                   --settings, --permission-mode: a settings profile, and
-                                                  what happens to the rest (dontAsk: denied, not asked)
+                                                  what happens to what neither it nor your settings allow (dontAsk: denied, not asked)
                                                   --porcelain: prints <kept-in> <sid> <folder>, tab-separated
        sj ctl claim <branch> [--cwd DIR] [--for SID]
                                                   before a push: 0 when the branch is free or this task's
