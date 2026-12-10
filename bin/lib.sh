@@ -763,12 +763,24 @@ sj_agent_vars() {
   done
 }
 
-# sj_hc <args…> — herdr-core's hc (SJ_HC_BIN in tests) without the agent's variables: a call that
-# finds no core starts one, and every terminal takes that core's environment.
+# sj_login_shell — the user's login shell from the account database, else $SHELL. Not $SHELL first:
+# cron sets it to /bin/sh.
+sj_login_shell() {
+  local u sh=""
+  u="$(id -un 2>/dev/null)"
+  if sj_has getent; then sh="$(getent passwd "$u" 2>/dev/null | cut -d: -f7)"
+  elif sj_has dscl; then sh="$(dscl . -read "/Users/$u" UserShell 2>/dev/null | awk '{print $2}')"; fi
+  [ -n "$sh" ] && [ -x "$sh" ] || sh="${SHELL:-/bin/sh}"
+  printf '%s' "$sh"
+}
+
+# sj_hc <args…> — herdr-core's hc (SJ_HC_BIN in tests) without the agent's variables, and with the
+# login shell as SHELL: a call that finds no core starts one, and every terminal takes that core's
+# environment, its shell included (the reaper's cron call after a reboot would make it /bin/sh).
 sj_hc() {
   local unset_args=() v
   for v in $(sj_agent_vars); do unset_args+=(-u "$v"); done
-  env ${unset_args[@]+"${unset_args[@]}"} "${SJ_HC_BIN:-hc}" "$@"
+  env ${unset_args[@]+"${unset_args[@]}"} SHELL="$(sj_login_shell)" "${SJ_HC_BIN:-hc}" "$@"
 }
 
 # Where kept agents live: the keeper (bin/keepers/<SCRUBJAY_KEEPER>.sh, default tmux; contract in
