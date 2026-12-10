@@ -837,6 +837,63 @@ def record_move(host: str, old: str, new: str) -> str:
     return "" if r.returncode == 0 else (r.stderr.strip().removeprefix("sj-moves: ") or "could not record the move")
 
 
+FLOW_BODY_MAX = 262_144  # a spec or profile, with its prompts
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def flow_cli(args: list[str], body=None) -> tuple[int, str, str]:
+    """The workflow editor's engine (`sj job edit …`): the page holds no logic a desktop app would lack."""
+    try:
+        r = subprocess.run(["bash", str(APP / "bin" / "sj-job.sh"), "edit", *args], capture_output=True, text=True,
+                           timeout=60, input=json.dumps(body) if body is not None else "")
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, "", "the editor's engine did not answer"
+    return r.returncode, r.stdout, r.stderr.strip()
+
+
+def flow_show(name: str) -> dict:
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        return {"error": "not a workflow name (a-z, 0-9, -)"}
+    rc, out, err = flow_cli(["show", name])
+    try:
+        return json.loads(out) if rc == 0 else {"error": err or "could not read it"}
+    except ValueError:
+        return {"error": "the engine's answer did not parse"}
+
+
+def flow_write(kind: str, body: dict) -> dict:
+    """kind: save (a spec), profile (a profile) or perm (would this command run)."""
+    name = body.get("name")
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        return {"error": "not a name (a-z, 0-9, -)"}
+    mt = body.get("mtime")
+    guard = (["--new"] if body.get("new") is True else []) + \
+        (["--if-mtime", mt] if isinstance(mt, str) and mt.isdigit() else [])   # ns, as a string: too big for a JS number
+    if kind == "save":
+        rc, out, err = flow_cli(["save", name, *guard], {"spec": body.get("spec"), "header": body.get("header") or ""})
+    elif kind == "profile":
+        base = body.get("from")
+        if base is not None and (not isinstance(base, str) or not NAME_RE.match(base)):
+            return {"error": "not a profile name (a-z, 0-9, -)"}
+        rc, out, err = flow_cli(["profile-save", name, *guard, *(["--from", base] if base else [])], body.get("profile"))
+    else:
+        cmd = body.get("command")
+        if not isinstance(cmd, str) or not cmd.strip():
+            return {"error": "no command"}
+        rules = body.get("rules")
+        rc, out, err = flow_cli(["perm", name, cmd, *(["--rules", "-"] if isinstance(rules, dict) else [])],
+                                rules if isinstance(rules, dict) else None)
+        if rc == 0:
+            try:
+                return json.loads(out)
+            except ValueError:
+                return {"error": "the engine's answer did not parse"}
+    if rc:
+        return {"error": err or "not saved"}
+    o = out.strip()
+    return {"ok": True, "said": "saved", "mtime": o if o.isdigit() else None}
+
+
 def suggest(st: "State", path: str) -> list[str]:
     """Where a folder that is gone may have gone: this machine's catalogued folders that exist and
     carry its name, or the remote the sessions saw there."""
@@ -971,7 +1028,7 @@ def jobs(st: "State") -> dict:
         runs = sorted(recs.get(name, {}).values(), key=lambda x: x.get("start", ""), reverse=True)[:JOB_RUNS]
         out.append({
             "name": name, "spec": {k: s.get(k) for k in ("host", "cwd", "when", "model", "effort", "timeout",
-                                                         "prompt", "enabled", "description")} if s else None,
+                                                         "prompt", "enabled", "description", "steps")} if s else None,
             "errors": s.get("errors", []) if s else ["no spec in the data repo (removed?)"],
             "next": _next_due(name) if s and s.get("host") == here else "",
             "runs": [{"run": x.get("run"), "status": x.get("status"), "reason": x.get("reason", ""),
@@ -1051,6 +1108,19 @@ def handler_for(st: State):
                 return self._json(a) if a else self._json({"error": "no such artefact"}, 404)
             if method == "GET" and u.path == "/api/jobs":
                 return self._json(jobs(st))
+            if method == "GET" and u.path == "/api/flow":
+                d = flow_show((q.get("name") or [""])[0])
+                return self._json(d, 400 if "error" in d else 200)
+            if method == "POST" and u.path in ("/api/flow/save", "/api/flow/profile", "/api/flow/perm"):
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    body = json.loads(self.rfile.read(n)) if 0 < n <= FLOW_BODY_MAX else None
+                except ValueError:
+                    body = None
+                if not isinstance(body, dict):
+                    return self._json({"error": "not a request"}, 400)
+                d = flow_write(u.path.rsplit("/", 1)[1], body)
+                return self._json(d, 400 if "error" in d else 200)
             if method == "GET" and u.path == "/api/loose":
                 return self._json(loose(st))
             if method == "GET" and u.path == "/api/session":

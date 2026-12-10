@@ -219,6 +219,33 @@ prompt = "Review this pull request against the task."
 
 The record's `flow` holds every step, reply, decision and verdict.
 
+### The editor
+
+`/sjview` → **Jobs** → **Open workflow** (or **New workflow**) edits a workflow without touching TOML:
+
+- **Steps:** the workflow as a strip of cards: trigger, task agent, review, you, with the decider under
+  the task. A card opens its fields: the trigger holds the job's (folder, host, `when`, budget, `args`),
+  the task agent its prompt, skill, model, tools, `max_turns` and worktree, the review its prompt and
+  extra tools. The decider and coordinator are fixed; only `coordinator_model` and `escalate` change.
+- **Tools:** the profile of the selected agent, as rules you add, remove or move between allowed and
+  denied. A profile other jobs use says so, and saving it asks whether to change it for all of them;
+  **Copy for this workflow** makes it this one's own instead. Rules that get around a deny (an
+  interpreter, a shell, curl to any URL) are marked. **Refused in recent runs** lists the rules the last
+  runs would have needed, to allow with one click. **Would this run?** checks a command line against
+  the profile you are editing, merged with your settings and the project's, and says for each part of
+  a chain which rule decided, or what Claude Code checks beyond the rules (a path outside the folder,
+  a variable).
+- **Timeline:** a run's events as lanes (coordinator, task agent, decider, review, you), or the flow in
+  general before the first run.
+
+It writes the TOML and JSON your editor would, with two limits: only the comment block at the top survives
+a save (the page says how many others it would drop), and a profile save changes only `allow` and `deny`,
+keeping the rest of the file. A spec the runner would refuse is not saved; a new workflow or a copied
+profile never replaces an existing file; a file changed on disk since you opened it (a sync's pull) is
+not overwritten. A save is committed and pushed like any data-repo change. The page holds
+no logic of its own: reading, checking and writing are `sj job edit show|save|profile-save|perm`
+(`bin/sj-flowedit.py`), so any other front end, such as a desktop app, gets the same.
+
 ### From Claude Code: `/flow-<name>`
 
 Every workflow this host runs gets a slash command, so typing `/flow-` lists them with their

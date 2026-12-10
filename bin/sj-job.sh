@@ -19,6 +19,7 @@
 #                                              for jobs that are gone, disabled or moved elsewhere
 #          sj job remove <name> [--dry-run]    this job's timer, off and gone
 #          sj job enable|disable <name>        start or stop its timer (the spec stays)
+#          sj job edit show|save|profile-save|perm …   the workflow editor's engine (bin/sj-flowedit.py)
 #
 # A run: refuse unless the spec's host is this one; take the job's lock (a run still going makes
 # this one a "skipped: overlap" record); run `pre` in the job's folder; then
@@ -178,6 +179,9 @@ cmd_list() {
 
 cmd_show() {
   local n="${1:?usage: sj job show <name>}" s; s="$(sj_job_get "$n")" || exit $?
+  if [ "$(jf "$s" '.steps | length')" -gt 0 ]; then   # a workflow: its agents first, as the editor shows them
+    printf '%s' "$s" | python3 "$APP/bin/sj-flowedit.py" strip; echo
+  fi
   printf '%s\n' "$s" | jq .
   echo; echo "# a run starts:"
   local a=(); while IFS= read -r w; do a+=("$w"); done < <(claude_argv "$s" '<session-uuid>' "$(jf "$s" .prompt)")
@@ -472,6 +476,35 @@ cmd_remove() {
   run_or_echo "$SYSTEMCTL" --user daemon-reload
 }
 
+# The workflow editor's commands (bin/sj-flowedit.py does the work): /sjview calls these, and so will a
+# desktop app, so no window holds logic of its own. A save is checked as the runner reads it, then
+# published like any other data-repo change.
+cmd_edit() {  # cmd_edit <sub> …
+  local sub="${1:-}" FE="$APP/bin/sj-flowedit.py" jd; shift || true
+  jd="$(sj_jobs_dir)" || die "no data repo" 1
+  case "$sub" in
+    show) local n="${1:?usage: sj job edit show <name>}"; valid_name "$n"
+          python3 "$FE" bundle "$jd/$n.toml" "$(sj_runs_dir)" ;;
+    save) local n="${1:?usage: sj job edit save <name> [--new] [--if-mtime N] < spec.json}"; shift; valid_name "$n"; mkdir -p "$jd"
+          python3 "$FE" save "$jd/$n.toml" "$@" || exit 2
+          sj_data_push "jobs: $n (workflow editor)" >/dev/null 2>&1 &
+          say "saved $(sj_pretty_path "$jd/$n.toml")" ;;
+    profile-save) local p="${1:?usage: sj job edit profile-save <profile> [--new] [--from <profile>] [--if-mtime N] < profile.json}" a; shift; valid_name "$p"
+          local -a xs=()   # --from takes a profile's name, not a path
+          while [ $# -gt 0 ]; do a="$1"; shift
+            if [ "$a" = --from ]; then valid_name "${1-}"; xs+=(--from "$jd/profiles/$1.json"); shift; else xs+=("$a"); fi; done
+          mkdir -p "$jd/profiles"; python3 "$FE" profile-save "$jd/profiles/$p.json" "${xs[@]+"${xs[@]}"}" || exit 2
+          sj_data_push "jobs: profile $p (workflow editor)" >/dev/null 2>&1 &
+          say "saved $(sj_pretty_path "$jd/profiles/$p.json")" ;;
+    perm) local n="${1:?usage: sj job edit perm <name> <command> [--rules -]}" c="${2:?a command}" s prof cwd; shift 2; valid_name "$n"
+          s="$(sj_job_get "$n")" || exit $?
+          prof="$(jf "$s" '(.steps[0].profile // "") as $p | if $p != "" then $p else .profile end')"; cwd="$(jf "$s" .cwd)"
+          python3 "$FE" perm "$c" ${prof:+--profile "$prof"} --cwd "$cwd" "$@" ;;
+    *) die "usage: sj job edit show|save|profile-save|perm …" 2 ;;
+  esac
+}
+valid_name() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "'$1' is not a name (a-z, 0-9, -)" 2; }
+
 # A /flow-<name> skill per workflow: Claude Code's / menu lists them with their description, so the
 # menu is the picker. Only you start one (disable-model-invocation): loading it runs the command, and a
 # model that loaded it on its own would start an unattended run. Machine-local, written by claude-sync.
@@ -547,6 +580,7 @@ case "$cmd" in
   install)  cmd_install "$@" ;;
   remove)   cmd_remove "$@" ;;
   enable|disable) cmd_toggle "$cmd" "$@" ;;
+  edit)     cmd_edit "$@" ;;
   skills)   cmd_skills "$@" ;;
   flows)    cmd_flows ;;
   # /sjjob passes its arguments as they are: nothing is status, and a run never blocks the session.
@@ -558,5 +592,5 @@ case "$cmd" in
               *) exec bash "${BASH_SOURCE[0]}" "$@" ;;
             esac ;;
   help|-h|--help|'') usage ;;
-  *) die "unknown command '$cmd' (list, show, run, status, log, install, remove, enable, disable, skills, flows)" 2 ;;
+  *) die "unknown command '$cmd' (list, show, run, status, log, install, remove, enable, disable, edit, skills, flows)" 2 ;;
 esac

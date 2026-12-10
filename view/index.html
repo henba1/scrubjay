@@ -322,6 +322,50 @@ a.cloud:hover { text-decoration: underline; }
 #tlpop .acts .undo { margin-left: auto; color: var(--warn); }
 #tlpop ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 #tlpop li { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--line); }
+/* The workflow editor (Jobs → a workflow): the step strip is the job, a card is one agent. */
+aside.wide { width: min(1000px, 100%); }
+.ftabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 10px 0 14px; }
+.ftabs button { border: 0; border-bottom: 3px solid transparent; background: none; border-radius: 0; padding: 8px 14px; }
+.ftabs button[aria-selected="true"] { border-bottom-color: var(--blue); font-weight: 600; }
+.fstrip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; position: relative; padding-top: 22px; }
+.fcard { text-align: left; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg);
+  font-size: 13px; line-height: 1.45; position: relative; min-height: 104px; }
+.fcard b { display: block; font-size: 14px; margin-bottom: 2px; }
+.fcard .note { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcard.on { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
+.fcard.long { border-width: 2px; }
+.fcard.you { border-color: var(--wait); }
+.fcard.ghost { border-style: dashed; color: var(--dim); background: none; }
+.fstrip .fcard:not(:last-child)::after { content: "→"; position: absolute; right: -18px; top: 40px; color: var(--dim); }
+.floop { position: absolute; top: 0; left: 37.5%; width: 25%; text-align: center; font-size: 12px; color: var(--dim);
+  border: 1px solid var(--line); border-bottom: 0; border-radius: 8px 8px 0 0; height: 16px; line-height: 14px; }
+.fdecider { margin: 10px 0 0 calc(25% + 6px); width: calc(25% - 10px); min-height: 0; border-style: dashed; }
+@media (max-width: 720px) { .fstrip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .floop { display: none; }
+  .fdecider { margin-left: 0; width: auto; } }
+.fform { margin-top: 18px; display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px 12px; align-items: start; font-size: 13px; }
+.fform label { color: var(--dim); padding-top: 6px; }
+.fform input, .fform textarea, .fform select { font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 100%; }
+.fform textarea { min-height: 7em; font-family: var(--mono); font-size: 12px; }
+.fform .hint { grid-column: 2; margin-top: -4px; }
+.fform input[type="checkbox"] { width: auto; margin-top: 8px; justify-self: start; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.rule { font: 12px var(--mono); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 2px 4px 2px 10px; display: inline-flex; gap: 4px; align-items: center; }
+.rule.deny { border-color: var(--closed); }
+.rule.hatch { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.rule button { border: 0; background: none; padding: 0 5px; color: var(--dim); }
+.fprof { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 6px; }
+.frow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.frow input { flex: 1 1 16em; font: 12px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.verdict { font: 12px var(--mono); margin: 3px 0; }
+.verdict b.allowed { color: var(--ok); } .verdict b.denied, .verdict b.refused { color: var(--closed); }
+.fbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fbar .dirty { color: var(--warn); font-size: 12px; }
+.tl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); font-size: 12px; }
+.tl .h { font-weight: 600; border-bottom: 2px solid var(--ink); padding: 4px 6px; position: sticky; top: 0; background: var(--panel); }
+.tl .c { padding: 4px 6px; border-left: 1px dashed var(--line); min-height: 8px; }
+.tl .c.ev { background: var(--bg); border-radius: 4px; overflow-wrap: anywhere; }
+.tl .c.ev.esc { color: var(--wait); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -1079,8 +1123,11 @@ async function openJobs() {
     (x.reason ? `<div class="${bad(x.status) ? "warn" : "note"}">${esc(x.reason)}</div>` : "") +
     (x.result ? `<div class="note">${esc(x.result.length > 240 ? x.result.slice(0, 240) + "…" : x.result)}</div>` : "") +
     (x.denied?.length ? `<div class="warn" title="tool calls the job's profile denied: allow them there if the job needs them">denied: ${esc([...new Set(x.denied.map((y) => y.tool + (y.input?.command ? " " + y.input.command : "")))].join(", "))}</div>` : "") + "</li>";
+  F.host = d.host || F.host;
   $("dbody").innerHTML = `<h2>Jobs</h2><p class="note">Agents that start on their own: <code>sj job</code>, specs in the data repo's <code>jobs/</code>.</p>` +
+    `<p><button data-flow="">New workflow</button></p>` +
     (d.jobs.length ? d.jobs.map((j) => `<h3>${esc(j.name)}</h3>` +
+      (j.spec && j.spec.steps && j.spec.steps.length ? `<p><button data-flow="${esc(j.name)}">Open workflow</button> <span class="note">${esc(j.spec.description || "")}</span></p>` : "") +
       (j.spec ? kv([["runs on", esc(j.spec.host) + (j.spec.host === d.host ? ' <span class="note">(this machine)</span>' : "")],
         ["when", esc(j.spec.when) + (j.spec.enabled === false ? ' <span class="warn">disabled</span>' : "")],
         ["next", esc(j.next || "")], ["folder", esc(j.spec.cwd)], ["prompt", `<code>${esc(j.spec.prompt)}</code>`],
@@ -1088,9 +1135,257 @@ async function openJobs() {
       (j.errors.length ? `<p class="warn">${j.errors.map(esc).join("<br>")}</p>` : "") +
       (j.runs.length ? `<ul class="alist">${j.runs.map(run).join("")}</ul>` : '<p class="note">No runs yet.</p>')).join("")
       : `<p class="note">No jobs. Put a spec in the data repo's <code>jobs/</code> (docs: Jobs).</p>`);
+  $("detail").classList.remove("wide");
+  $("dbody").querySelectorAll("[data-flow]").forEach((b) => b.onclick = () => openFlow(b.dataset.flow, d.host));
   wire($("dbody"));
 }
 $("jobs").onclick = openJobs;
+
+// The workflow editor: one job spec (level 1, the strip) and its agents (level 2, a card each), with
+// the tool profiles they run under. All reading, checking and writing is `sj job edit` (bin/sj-flowedit.py)
+// behind /api/flow*; the page only holds what you have changed and not saved yet.
+const F = { name: "", raw: {}, header: "", read: {}, profiles: [], suggest: [], runs: [], errors: [],
+  sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: "", mtime: null, isNew: false, comments: 0 };
+const RULE_RE = /^[A-Za-z][\w-]*(\(.*\))?$/s;
+const pname = (p) => (p || "").split("/").pop().replace(/\.json$/, "");
+const profOf = (role) => {
+  const st = (F.raw.steps || []).find((x) => x.role === role);
+  if (role === "task") return (st && st.profile) || F.raw.profile || "";
+  return (st && st.profile) || "";
+};
+const step = (role) => (F.raw.steps || []).find((x) => x.role === role);
+const working = (name) => {
+  if (!name) return null;
+  if (!F.prof[name]) {
+    const p = F.profiles.find((x) => x.name === name) || { allow: [], deny: [], used_by: [], hatches: [] };
+    F.prof[name] = { allow: [...p.allow], deny: [...p.deny], used_by: p.used_by || [], dirty: false, mode: p.mode || "dontAsk", mtime: p.mtime ?? null };
+  }
+  return F.prof[name];
+};
+// Mirrors hatches() in bin/sj-flowedit.py: a rule that gets around a deny.
+const HATCH = { test: (r) => { const m = /^Bash(?:\((.*)\))?$/s.exec(r); if (!m) return false;
+  const a = (m[1] ?? "*").replace(/:\*$/, "").trim(); if (!a || a === "*") return true;
+  const [w, x] = a.split(/\s+/);
+  if (/^(curl|wget)$/.test(w)) return !a.includes("://");
+  return /^(python3?|node|deno|bun|perl|ruby|bash|sh|zsh|eval|env|xargs|find)$/.test(w) && (!x || /^-[ce]$/.test(x) || w === "eval" || w === "env" || w === "xargs" || w === "find"); } };
+
+async function openFlow(name, host) {
+  history.replaceState(null, "", location.search);
+  $("detail").classList.add("open", "wide");
+  select(null);
+  $("dbody").innerHTML = `<h2>${esc(name || "New workflow")}</h2><p class="note">reading…</p>`;
+  Object.assign(F, { name: name || "", sel: "task", tab: "steps", run: "", dirty: false, prof: {}, msg: "", perm: null, host: host || F.host,
+    mtime: null, isNew: !name, comments: 0 });
+  if (!name) {
+    const d = await api("/api/flow?name=new-workflow-draft");
+    Object.assign(F, { raw: { name: "", description: "", host: F.host, cwd: "", timeout: "60min",
+      steps: [{ role: "task", prompt: "", max_turns: 6 }] }, header: "", read: {}, errors: [],
+      profiles: d.profiles || [], suggest: [], runs: [], dirty: true });
+    F.sel = "trigger";
+    return drawFlow();
+  }
+  const d = await api(`/api/flow?name=${encodeURIComponent(name)}`);
+  if (d.error) { $("dbody").innerHTML = `<h2>${esc(name)}</h2><p class="warn">${esc(d.error)}</p>`; return; }
+  Object.assign(F, { raw: d.spec || {}, header: d.header || "", read: d.read || {}, errors: d.errors || [],
+    profiles: d.profiles || [], suggest: d.suggest || [], runs: d.runs || [], mtime: d.mtime ?? null, comments: d.body_comments || 0 });
+  if (!F.raw.steps) F.raw.steps = [];
+  F.run = F.runs.length ? F.runs[0].run : "";
+  drawFlow();
+}
+
+function setPath(path, v) {
+  const keys = path.split(".");
+  let o = F.raw;
+  for (const k of keys.slice(0, -1)) o = o[k];
+  const last = keys[keys.length - 1];
+  if (v === "" || v === null || (Array.isArray(v) && !v.length)) delete o[last]; else o[last] = v;
+  F.dirty = true;
+}
+const getPath = (path) => path.split(".").reduce((o, k) => (o == null ? o : o[k]), F.raw);
+
+function fld(label, path, type = "text", hint = "", opts = []) {
+  const v = getPath(path);
+  const id = "f-" + path.replace(/\./g, "-");
+  let input;
+  if (type === "area") input = `<textarea id="${id}" data-p="${esc(path)}">${esc(v ?? "")}</textarea>`;
+  else if (type === "lines") input = `<textarea id="${id}" data-p="${esc(path)}" data-t="lines" style="min-height:4em">${esc((v || []).join("\n"))}</textarea>`;
+  else if (type === "bool") input = `<input id="${id}" type="checkbox" data-p="${esc(path)}" data-t="bool"${v ? " checked" : ""}>`;
+  else if (type === "num") input = `<input id="${id}" type="number" min="1" data-p="${esc(path)}" data-t="num" value="${esc(v ?? "")}">`;
+  else if (type === "select") input = `<select id="${id}" data-p="${esc(path)}">${opts.map(([val, lab]) =>
+    `<option value="${esc(val)}"${(v || "") === val ? " selected" : ""}>${esc(lab)}</option>`).join("")}</select>`;
+  else input = `<input id="${id}" data-p="${esc(path)}" value="${esc(v ?? "")}">`;
+  return `<label for="${id}">${esc(label)}</label>${input}${hint ? `<span class="hint note">${hint}</span>` : ""}`;
+}
+
+function cardHtml() {
+  const t = step("task") || {}, r = step("review");
+  const j = F.raw;
+  const pinfo = (name) => { const w = working(name); return w ? `${esc(name)} · allow ${w.allow.length} · deny ${w.deny.length}` : "your usual permissions"; };
+  const c = (sel, cls, title, lines) => `<button class="fcard ${cls}${F.sel === sel ? " on" : ""}" data-sel="${sel}"><b>${esc(title)}</b>` +
+    lines.filter(Boolean).map((l) => `<span class="note">${l}</span>`).join("") + "</button>";
+  return `<div class="fstrip">` + (r ? `<div class="floop">changes · ≤ ${esc(j.max_rounds || 2)} rounds</div>` : "") +
+    c("trigger", "", "Trigger", [j.args ? `/flow-${esc(j.name || F.name)} ${esc(j.args)}` : `/flow-${esc(j.name || F.name || "…")}`,
+      esc(j.when || "by hand only"), `run budget ${esc(j.timeout || F.read.timeout || "?")}`]) +
+    c("task", "long", "Task agent", [esc(t.model || j.model || "default model") + " · kept session",
+      t.skill ? `/${esc(t.skill)} ${esc(t.prompt || "")}` : esc((t.prompt || "no prompt yet").slice(0, 60)),
+      pinfo(pname(profOf("task"))), [t.max_turns ? `≤ ${esc(t.max_turns)} replies` : "", t.timeout ? `${esc(t.timeout)}/turn` : "", t.worktree ? "worktree" : ""].filter(Boolean).join(" · ")]) +
+    (r ? c("review", "", "Review", [esc(r.model || j.model || "default model") + " · claude -p", "read-only" + (r.profile ? " + " + esc(pname(r.profile)) : ""), "VERDICT: approve | changes"])
+      : `<button class="fcard ghost" data-add="review"><b>+ Review</b><span class="note">a read-only claude -p after the task's PR</span></button>`) +
+    c("you", "you", "You", ["merge #N? when approved", "any question it escalates"]) +
+    `</div>` + `<button class="fcard fdecider${F.sel === "decider" ? " on" : ""}" data-sel="decider"><b>Decider</b><span class="note">${esc(j.coordinator_model || "default model")} · answers the task's questions</span></button>`;
+}
+
+function formHtml() {
+  const ti = (F.raw.steps || []).findIndex((x) => x.role === "task");
+  const ri = (F.raw.steps || []).findIndex((x) => x.role === "review");
+  const profs = [["", "(none: your usual permissions)"], ...F.profiles.map((p) => [`profiles/${p.name}.json`, p.name])];
+  if (F.sel === "trigger") return `<div class="fform">` +
+    (F.name ? "" : fld("name", "name", "text", "a-z, 0-9 and -; the file name and /flow-&lt;name&gt;")) +
+    fld("description", "description", "text", "one line: the /flow- menu shows it") +
+    fld("host", "host", "text", "the one machine that runs it") + fld("folder", "cwd", "text", "where the agents start") +
+    fld("when", "when", "text", "systemd OnCalendar; empty: only by hand (recommended for a new workflow)") +
+    fld("run budget", "timeout", "text", "the whole run: e.g. 60min") +
+    fld("arguments", "args", "text", "what a run takes, e.g. &lt;pr number&gt;; {{args}} in a prompt becomes it") +
+    fld("model", "model", "text", "the default for every agent") +
+    fld("job profile", "profile", "select", "the task's tools when its step names none; a review never inherits it", profs) + `</div>`;
+  if (F.sel === "task" && ti >= 0) { const b = `steps.${ti}`; return `<div class="fform">` +
+    fld("prompt", `${b}.prompt`, "area", "say what done looks like: the reviewer and the decider see only this") +
+    fld("skill", `${b}.skill`, "text", "a slash command in the project; the prompt becomes its argument") +
+    fld("model", `${b}.model`) + fld("tools", `${b}.profile`, "select", "its profile; empty: the job's", profs) +
+    fld("max replies", `${b}.max_turns`, "num", "over it, the agent is stopped and you are asked") +
+    fld("per turn", `${b}.timeout`, "text", "e.g. 30min") + fld("worktree", `${b}.worktree`, "bool", "its own git worktree, cleaned up after") + `</div>`; }
+  if (F.sel === "review" && ri >= 0) { const b = `steps.${ri}`; return `<div class="fform">` +
+    fld("prompt", `${b}.prompt`, "area") + fld("model", `${b}.model`) +
+    fld("extra tools", `${b}.profile`, "select", "added to its fixed read-only tools: gh pr view/diff, git diff/log, Read, Grep, Glob", profs) +
+    fld("rounds", "max_rounds", "num", "review rounds before you decide") + fld("timeout", `${b}.timeout`) + `</div>` +
+    `<p><button data-rm="review">Remove the review step</button></p>`; }
+  if (F.sel === "decider") return `<p class="note">A short <code>claude -p</code> that answers the task agent's questions with Read, Grep and Glob (fixed), or hands them to you.</p><div class="fform">` +
+    fld("model", "coordinator_model") + fld("always ask me about", "escalate", "lines", "one per line, added to: merging, pushing to a branch it did not create, secrets, deleting, anything irreversible") + `</div>`;
+  if (F.sel === "you") return `<p class="note">A run ends with you when the review approves (after CI: <i>merge #N?</i>), or when anything escalates: a question the decider will not answer, a blocked agent, a branch collision, a budget hit. It arrives as a push.</p>`;
+  return "";
+}
+
+function profHtml() {
+  const role = F.sel === "trigger" ? "task" : F.sel;
+  if (!["task", "review", "trigger"].includes(F.sel)) return "";
+  const path = F.sel === "trigger" ? (F.raw.profile || "") : profOf(role);
+  const name = pname(path);
+  if (!name) return `<div class="fprof"><h3>Tools</h3><p class="note">${F.sel === "review" ? "Only its read-only tools." : "No profile: it runs with your usual permissions, and a prompt escalates the run."} Pick a profile above to set exactly what it may do.</p></div>`;
+  const w = working(name);
+  const others = (w.used_by || []).filter((x) => x !== F.name);
+  const chip = (r, kind) => { const h = kind === "allow" && HATCH.test(r);
+    return `<span class="rule ${kind}${h ? " hatch" : ""}" title="${h ? "gets around a deny: runs any code, any command or any URL" : ""}">${h ? "⚠ " : ""}${esc(r)}` +
+      `<button data-mv="${esc(kind)}" data-r="${esc(r)}" title="move to ${kind === "allow" ? "deny" : "allow"}">⇄</button><button data-del="${esc(kind)}" data-r="${esc(r)}" title="remove">×</button></span>`; };
+  const sug = F.suggest.filter((s) => !s.rule || (!w.allow.includes(s.rule) && !w.deny.includes(s.rule)));
+  return `<div class="fprof"><h3>Tools: ${esc(name)}${w.dirty ? ' <span class="dirty">· unsaved</span>' : ""}</h3>` +
+    (others.length ? `<p class="warn">Also used by ${others.map(esc).join(", ")}: a change here changes them too.</p>` : "") +
+    `<p class="note">Your own settings and the project's are merged in, and a deny anywhere wins. Each part of a chain (<code>&amp;&amp;</code>, <code>;</code>, <code>|</code>) must be allowed by itself; anything not allowed is refused without asking.</p>` +
+    `<div><b class="note">allowed</b><div class="chips">${w.allow.map((r) => chip(r, "allow")).join("") || '<span class="note">nothing</span>'}</div></div>` +
+    `<div><b class="note">denied</b><div class="chips">${w.deny.map((r) => chip(r, "deny")).join("") || '<span class="note">nothing</span>'}</div></div>` +
+    `<div class="frow"><input id="newrule" placeholder="Bash(git diff:*)  ·  WebFetch  ·  Write(~/out/**)"><button data-add-rule="allow">Allow</button><button data-add-rule="deny">Deny</button></div>` +
+    (sug.length ? `<h3>Refused in recent runs</h3>` + sug.slice(0, 12).map((s) => s.rule
+      ? `<div class="frow"><code>${esc(s.rule)}</code><span class="note">${esc(s.count)}× · e.g. ${esc(s.example.slice(0, 80))}</span>${s.hatch ? `<span class="warn">⚠ ${esc(s.hatch)}</span>` : ""}<button data-sug="${esc(s.rule)}">Allow</button></div>`
+      : `<div class="frow"><span class="note">${esc(s.count)}× ${esc(s.advice)} (e.g. <code>${esc(s.example.slice(0, 60))}</code>)</span></div>`).join("") : "") +
+    `<h3>Would this run?</h3><div class="frow"><input id="permcmd" placeholder="git push origin feature && gh pr create"><button id="permgo">Check</button></div><div id="permout">${permHtml()}</div>` +
+    `<div class="fbar"><button id="profsave"${w.dirty ? "" : " disabled"}>Save profile</button>` +
+    `<span class="note">copy as</span><input id="profcopy" style="max-width:14em" value="${esc((F.name || "new") + "-" + role)}"><button id="profcopygo">Copy for this workflow</button></div></div>`;
+}
+const permHtml = () => !F.perm ? "" : F.perm.error ? `<p class="warn">${esc(F.perm.error)}</p>` :
+  `<p><b class="${F.perm.runs ? "ok" : "warn"}">${F.perm.runs ? "It runs." : "It does not run."}</b></p>` +
+  F.perm.parts.map((p) => `<div class="verdict"><b class="${esc(p.verdict)}">${esc(p.verdict)}</b> ${esc(p.part)} <span class="note">· ${esc(p.why)}${p.suggest ? ` · would need ${esc(p.suggest)}` : ""}</span>` +
+    (p.notes || []).map((n) => `<div class="note">↳ ${esc(n)}</div>`).join("") + "</div>").join("");
+
+function timelineHtml() {
+  const run = F.runs.find((x) => x.run === F.run);
+  const cols = ["Coordinator", "Task agent", "Decider", "Review", "You"];
+  const col = (e) => e.step === "task" ? 1 : e.step === "review" ? 3 : e.step === "flow" ? 4 :
+    (e.event === "decision" ? 2 : 0);
+  const pick = `<div class="frow"><span class="note">run</span><select id="tlrun">${F.runs.map((x) =>
+    `<option value="${esc(x.run)}"${x.run === F.run ? " selected" : ""}>${esc(x.run)} · ${esc(x.status || "?")}</option>`).join("")}<option value=""${F.run ? "" : " selected"}>the flow in general</option></select></div>`;
+  const rows = run && run.flow && run.flow.length ? run.flow.map((e) => ({ c: col(e), t: `${e.event}: ${(e.text || "").slice(0, 220)}`, esc: e.step === "flow" && e.event !== "ok" }))
+    : [[0, "starts the task agent: prompt + working rules"], [1, "STATUS: question …"], [2, "ANSWER: … or ESCALATE"], [1, "opens a PR · STATUS: done"],
+       [0, "claims the PR branch for it"], [3, "VERDICT: changes … → back to the task (≤ max_rounds)"], [3, "VERDICT: approve"], [0, "waits for CI"], [4, "merge #N?"]].map(([c, t]) => ({ c, t, esc: c === 4 }));
+  return (F.runs.length ? pick : `<p class="note">No runs yet: the flow in general.</p>`) +
+    `<div class="tl">${cols.map((c) => `<div class="h">${c}</div>`).join("")}` +
+    rows.map((r) => cols.map((_, i) => i === r.c ? `<div class="c ev${r.esc ? " esc" : ""}">${esc(r.t)}</div>` : `<div class="c"></div>`).join("")).join("") + `</div>`;
+}
+
+function drawFlow() {
+  const title = F.name || F.raw.name || "New workflow";
+  $("dbody").innerHTML = `<h2>${esc(title)}</h2>` +
+    `<div class="fbar"><button id="flowsave"${F.dirty ? "" : " disabled"}>Save workflow</button>` +
+    (F.dirty ? `<span class="dirty">unsaved changes</span>` : "") +
+    (F.comments ? `<span class="dirty" title="the header comment is kept">saving drops ${F.comments} comment${F.comments > 1 ? "s" : ""} below the header</span>` : "") +
+    `<button id="flowback">All jobs</button>` +
+    (F.name ? `<span class="note">start it: <code>/flow-${esc(F.name)}${F.raw.args ? " " + esc(F.raw.args) : ""}</code> or <code>sj job run ${esc(F.name)}</code></span>` : "") + `</div>` +
+    (F.msg ? `<p class="${F.msg.startsWith("✓") ? "note" : "warn"}">${esc(F.msg)}</p>` : "") +
+    (F.errors.length ? `<p class="warn">${F.errors.map(esc).join("<br>")}</p>` : "") +
+    `<div class="ftabs" role="tablist"><button role="tab" data-tab="steps" aria-selected="${F.tab === "steps"}">Steps</button>` +
+    `<button role="tab" data-tab="time" aria-selected="${F.tab === "time"}">Timeline</button></div>` +
+    (F.tab === "steps" ? cardHtml() + formHtml() + profHtml() : timelineHtml());
+  wireFlow();
+}
+
+function wireFlow() {
+  const root = $("dbody");
+  root.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { F.tab = b.dataset.tab; drawFlow(); });
+  root.querySelectorAll("[data-sel]").forEach((b) => b.onclick = () => { F.sel = b.dataset.sel; F.perm = null; drawFlow(); });
+  root.querySelectorAll("[data-add]").forEach((b) => b.onclick = () => {
+    F.raw.steps.push({ role: "review", prompt: "Review this pull request against the task." }); F.dirty = true; F.sel = "review"; drawFlow(); });
+  root.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => {
+    F.raw.steps = F.raw.steps.filter((x) => x.role !== "review"); F.dirty = true; F.sel = "task"; drawFlow(); });
+  root.querySelectorAll("[data-p]").forEach((el) => el.onchange = () => {
+    const t = el.dataset.t;
+    const v = t === "bool" ? el.checked : t === "num" ? (el.value ? parseInt(el.value, 10) : "") :
+      t === "lines" ? el.value.split("\n").map((x) => x.trim()).filter(Boolean) : el.value;
+    setPath(el.dataset.p, v); drawFlow(); });
+  const role = F.sel === "trigger" ? null : F.sel;
+  const name = pname(F.sel === "trigger" ? F.raw.profile : profOf(role));
+  const w = name ? working(name) : null;
+  const addRule = (kind, r) => { r = r.trim(); if (!RULE_RE.test(r)) { F.msg = `"${r}" is not a rule: Tool or Tool(argument)`; return drawFlow(); }
+    w.allow = w.allow.filter((x) => x !== r); w.deny = w.deny.filter((x) => x !== r); w[kind].push(r); w.dirty = true; F.msg = ""; drawFlow(); };
+  root.querySelectorAll("[data-add-rule]").forEach((b) => b.onclick = () => addRule(b.dataset.addRule, $("newrule").value));
+  root.querySelectorAll("[data-sug]").forEach((b) => b.onclick = () => addRule("allow", b.dataset.sug));
+  root.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => { w[b.dataset.del] = w[b.dataset.del].filter((x) => x !== b.dataset.r); w.dirty = true; drawFlow(); });
+  root.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => addRule(b.dataset.mv === "allow" ? "deny" : "allow", b.dataset.r));
+  if ($("permgo")) $("permgo").onclick = async () => {
+    const cmd = $("permcmd").value; if (!cmd.trim()) return;
+    F.perm = await api("/api/flow/perm", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: F.name, command: cmd, rules: w ? { allow: w.allow, deny: w.deny } : undefined }) });
+    $("permout").innerHTML = permHtml(); };
+  // Only allow and deny travel: the engine keeps the rest of the file. A copy is created, never
+  // written over an existing profile, and starts from the original's file.
+  const saveProfile = async (as, copy) => {
+    const body = { name: as, profile: { permissions: { allow: w.allow, deny: w.deny } },
+      ...(copy ? { new: true, from: name } : { mtime: w.mtime }) };
+    return api("/api/flow/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); };
+  if ($("profsave")) $("profsave").onclick = async () => {
+    const others = (w.used_by || []).filter((x) => x !== F.name);
+    if (others.length && !$("profsave").dataset.sure) { $("profsave").dataset.sure = "1";
+      $("profsave").textContent = `Change it for ${others.length + 1} jobs`; return; }
+    const d = await saveProfile(name);
+    F.msg = d.error ? d.error : `✓ ${d.said || "saved"}`; if (!d.error) { w.dirty = false; w.mtime = d.mtime ?? null; } drawFlow(); };
+  if ($("profcopygo")) $("profcopygo").onclick = async () => {
+    const as = $("profcopy").value.trim();
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(as)) { F.msg = `"${as}" is not a name (a-z, 0-9, -)`; return drawFlow(); }
+    const d = await saveProfile(as, true);
+    if (d.error) { F.msg = d.error; return drawFlow(); }
+    F.profiles.push({ name: as, allow: [...w.allow], deny: [...w.deny], used_by: [], hatches: [], mtime: d.mtime ?? null });
+    F.prof[as] = { ...w, used_by: [], dirty: false, mtime: d.mtime ?? null };
+    delete F.prof[name];   // the edits went into the copy; the original is as saved
+    const path = `profiles/${as}.json`;
+    if (F.sel === "trigger") F.raw.profile = path; else step(role).profile = path;
+    F.dirty = true; F.msg = `✓ copied as ${as}; save the workflow to use it`; drawFlow(); };
+  if ($("tlrun")) $("tlrun").onchange = () => { F.run = $("tlrun").value; drawFlow(); };
+  $("flowback").onclick = openJobs;
+  $("flowsave").onclick = async () => {
+    const name = F.name || F.raw.name || "";
+    const spec = { ...F.raw, name };
+    const d = await api("/api/flow/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, spec, header: F.header, ...(F.isNew ? { new: true } : { mtime: F.mtime }) }) });
+    if (d.error) { F.msg = d.error; return drawFlow(); }
+    await openFlow(name, F.host); F.msg = `✓ ${d.said || "saved"}`; drawFlow(); };
+}
 
 // What one session did to one artefact, most telling first: PRs, issues and releases as their own
 // lines; commits, pushes, branches and files folded beneath.
@@ -1200,7 +1495,7 @@ async function read(n) {
 }
 
 function closePanel() {
-  $("detail").classList.remove("open");
+  $("detail").classList.remove("open", "wide");
   history.replaceState(null, "", location.search);
   select(null);
 }
