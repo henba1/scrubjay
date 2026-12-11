@@ -364,6 +364,16 @@ for t in read-only repo-pr web-research; do
 done
 rm -f "$jobs/argjob.toml" "$jobs/wf.toml" "$jobs/wf-away.toml"
 
+section "cost: a session's running total, not the sum of its results"
+# 2026-12-09: one process, five results (one per wake after a background subagent), each repeating
+# the session's total, recorded as five times the cost. A --resume carries the total on too.
+r='{"type":"result","subtype":"success","session_id":"%s","total_cost_usd":%s,"usage":{"output_tokens":10}}\n'
+{ printf "$r" s1 1.0; printf "$r" s1 1.0; printf "$r" s1 1.5; printf "$r" s2 0.25; } > "$SANDBOX/cost.stream"
+echo '{}' > "$SANDBOX/cost.meta"
+cr="$(python3 "$APP/bin/sj-job.py" record "$SANDBOX/cost.meta" "$SANDBOX/cost.stream")"
+assert_eq "last total per session, summed" "1.75" "$(jq -r .cost_usd <<<"$cr")"
+assert_eq "usage still sums"               "40"   "$(jq -r .usage.output_tokens <<<"$cr")"
+
 section "the catalogue row of a job run"
 . "$APP/bin/lib.sh"
 log="$SANDBOX/log"; : > "$log"
