@@ -115,7 +115,8 @@ find a gap in the allow-list after the first runs.
 | `start`, `end`, `trigger` | |
 | `sessions`, `exit_codes` | one per claude call |
 | `result` | the last reply |
-| `usage`, `cost_usd` | summed over the calls |
+| `usage` | summed over the calls |
+| `cost_usd` | each session's last running total, summed over sessions |
 | `denied` | tool calls the settings refused |
 | `stderr` | the last 2 KB |
 | `on_failure` | only after an `on_failure` session: its `session`, `status`, `exit_code` and last reply (`result`) |

@@ -204,7 +204,12 @@ def record(meta: dict, stream: Path) -> dict:
                      "num_turns": r.get("num_turns"), "duration_ms": r.get("duration_ms")} for r in results]
     rec["result"] = last.get("result", "")
     rec["usage"] = usage
-    rec["cost_usd"] = round(sum(r.get("total_cost_usd") or 0 for r in results), 4)
+    # total_cost_usd is the session's running total: repeated on every result a process emits (one per
+    # wake after a background subagent) and carried across --resume. So the last one per session.
+    cost: dict[str, float] = {}
+    for i, r in enumerate(results):
+        cost[r.get("session_id") or f"#{i}"] = r.get("total_cost_usd") or 0
+    rec["cost_usd"] = round(sum(cost.values()), 4)
     rec["denied"] = denied
     # A run claude finished but called an error is a failure, whatever its exit code said.
     if rec.get("status") == "ok" and any(r.get("is_error") for r in results):
