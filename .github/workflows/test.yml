@@ -14,32 +14,12 @@ permissions:
 jobs:
   # The gate. Fast, and independent of the coverage tooling below — if kcov ever misbehaves it
   # must not be able to take the pass/fail signal with it.
-  diag:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        t: ["log","push"]
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq jq strace
-      - name: run as another user, under strace
-        run: |
-          sudo useradd -m tester
-          cp -r . /tmp/sj && sudo chown -R tester /tmp/sj
-          ps -eo pid,ppid,user,cmd > /tmp/ps.before
-          set +e; cd /tmp
-          sudo -u tester -H bash -c 'cd /tmp/sj && git config --global --add safe.directory "*"; strace -f -qq -e trace=kill,tgkill,tkill,unlinkat,rmdir,rename,renameat,renameat2 -e signal=none -o /tmp/st.txt env SJ_TEST_TIMEOUT=240 bash tests/run.sh ${{ matrix.t }}' || echo "suite rc=$?"
-          echo "== kill calls"; grep -E 'kill\(' /tmp/st.txt | grep -v 'kill\([0-9]+, 0\)' | head -100
-          echo "== failed calls (EPERM/EACCES)"; grep -E 'EPERM|EACCES' /tmp/st.txt | head -100
-          echo "== removals outside the sandbox / tmp"; grep -E 'unlinkat|rmdir|rename' /tmp/st.txt | grep -vE '"/tmp/|"\.|AT_FDCWD, "[^/]' | head -60
-          ps -eo pid,ppid,user,cmd > /tmp/ps.after
-          echo "== ps before"; grep -v tester /tmp/ps.before | grep -vE '\[.*\]$' | head -60
-
   test:
-    if: false
     runs-on: ubuntu-latest
+    # The suite takes ~3 min here. A hang now fails in tests/run.sh, by file name, after
+    # SJ_TEST_TIMEOUT; this is the backstop for anything that escapes it, so a broken run costs
+    # minutes rather than the hour a runner takes to be declared lost.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -56,8 +36,8 @@ jobs:
   # follow the `bash tests/test_*.sh` children and the bin/ scripts they invoke, rather than
   # measuring only run.sh itself.
   coverage:
-    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       KCOV_VERSION: v43
     permissions:
@@ -117,7 +97,10 @@ jobs:
       # then measures "coverage of the code the tests already reach", which only ever goes up and
       # says nothing. Parsing the directories up front puts every shipped script in the report at
       # the coverage it truly has.
+      # Traced, a test file runs several times slower, so it gets a longer per-file limit.
       - name: kcov
+        env:
+          SJ_TEST_TIMEOUT: "900"
         run: kcov --include-path=bin,hooks --bash-parse-files-in-dirs=bin,hooks coverage tests/run.sh
 
       - name: collect the report
