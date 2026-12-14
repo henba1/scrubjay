@@ -6,7 +6,8 @@
 #
 # "I took a screenshot, look at it" should cost the agent one Read, not a search through the disk.
 # When the prompt names a screenshot (screenshot, screen shot, screengrab, snip, Bildschirmfoto), this
-# runs bin/sj-shots.sh and hands the model the newest three: their age, path and Nextcloud address.
+# runs bin/sj-shots.sh and hands the model the newest three: age and path, plus the Nextcloud address
+# of the newest only (the long URL is most of the text, and the newest is the one asked about).
 # Any other prompt: one pattern match, no output. It never fails and never blocks a prompt: any error
 # is silence. SCRUBJAY_SHOTS_HOOK=0 in ~/.config/scrubjay/config turns it off. bin/claude-sync.sh
 # registers it.
@@ -23,11 +24,11 @@ APP="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)" || exit 0
 sj_load_config 2>/dev/null
 [ "${SCRUBJAY_SHOTS_HOOK:-1}" = "0" ] && exit 0
 shots="$(sj_timeout 20 bash "$APP/bin/sj-shots.sh" 3 2>&1)" || {
-  ctx="The prompt mentions a screenshot, but bin/sj-shots.sh found none on this machine: $shots"
+  ctx="No screenshot found here: $shots"
   jq -cn --arg c "$ctx" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
   exit 0
 }
-ctx="The prompt mentions a screenshot. The newest screenshots on this machine (age, path, Nextcloud link when the folder is shared there), newest first:
-$shots
-Open the newest with Read unless the prompt points at another; there is no need to search. When you name one of these files to the user, give its Nextcloud link if it has one."
+shots="$(printf '%s\n' "$shots" | awk -F '\t' 'NR == 1 { print; next } { print $1 "\t" $2 }')"
+ctx="Newest screenshots here (age, path; Nextcloud link for the newest). Read the one meant, no search:
+$shots"
 jq -cn --arg c "$ctx" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'

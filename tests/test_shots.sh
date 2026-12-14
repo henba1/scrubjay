@@ -75,10 +75,14 @@ hook() { printf '{"prompt":%s}' "$(jq -Rn --arg p "$1" '$p')" | bash "$HOOK"; }
 out="$(hook "I took a screenshot, look")"
 assert_contains "a screenshot prompt gets the newest path" "$out" "$B/newest.jpg"
 assert_contains "as UserPromptSubmit context" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")" "UserPromptSubmit"
+out="$(SCRUBJAY_VIEW_NEXTCLOUD="https://cloud.example" SCRUBJAY_VIEW_NEXTCLOUD_MAP="$SANDBOX=/Files" hook "screenshot")"
+if need_cmd python3 "hook links"; then
+  assert_eq "only the newest carries a Nextcloud link" 1 "$(jq -r .hookSpecificOutput.additionalContext <<<"$out" | grep -c 'https://')"
+fi
 assert_contains "German works too" "$(hook "schau dir das Bildschirmfoto an")" "newest.jpg"
 assert_eq "any other prompt: silence" "" "$(hook "fix the build")"
 assert_eq "a snippet is not a snip" "" "$(hook "add a code snippet")"
 assert_eq "turned off: silence" "" "$(SCRUBJAY_SHOTS_HOOK=0 hook "screenshot")"
-assert_contains "none found: says so" "$(SCRUBJAY_SHOTS="$SANDBOX/none" hook "screenshot")" "found none"
+assert_contains "none found: says so" "$(SCRUBJAY_SHOTS="$SANDBOX/none" hook "screenshot")" "No screenshot found"
 
 finish

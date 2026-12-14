@@ -113,8 +113,8 @@ Markdown and tables (plain text without it). A missing tool is named, and the ot
 ## Show the agent your latest screenshot
 
 Say "screenshot" in a prompt (also *screen shot*, *screengrab*, *snip*, *Bildschirmfoto*) and
-`hooks/shots-hint.sh` hands the model the newest three before it starts: age, path, and the
-Nextcloud address when the folder is shared there. The agent opens the right file without searching.
+`hooks/shots-hint.sh` hands the model the newest three before it starts: age and path, and for
+the newest its Nextcloud address when the folder is shared there. The agent opens the right file without searching.
 Any other prompt costs one pattern match.
 
 ```sh
