@@ -67,13 +67,26 @@ def fmt(args):
     return "symbols"
 
 
+_still = None
+
+
+def still():
+    """Show a GIF's first frame and return: `--animate off` where chafa has it (1.10+); older chafa
+    (Ubuntu 22.04 ships 1.8) refuses that option, so there `-d 0`, which plays an animation once."""
+    global _still
+    if _still is None:
+        out = subprocess.run(["chafa", "--help"], capture_output=True, text=True).stdout
+        _still = ["--animate", "off"] if "--animate" in out else ["-d", "0"]
+    return _still
+
+
 def image(path, args, rows_frac=0.6):
     if not shutil.which("chafa"):
         return missing("chafa", "showing images")
     cols, rows = shutil.get_terminal_size((100, 30))
     size = f"{cols}x{max(8, int(rows * rows_frac))}"
     sys.stdout.flush()
-    r = subprocess.run(["chafa", "-f", fmt(args), "--size", size, "--animate", "off", str(path)])
+    r = subprocess.run(["chafa", "-f", fmt(args), "--size", size, *still(), str(path)])
     if r.returncode:
         say(f"could not decode {path}", "red")
 
