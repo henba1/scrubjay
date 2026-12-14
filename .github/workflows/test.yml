@@ -29,8 +29,8 @@ jobs:
           sudo useradd -m tester
           cp -r . /tmp/sj && sudo chown -R tester /tmp/sj
           ps -eo pid,ppid,user,cmd > /tmp/ps.before
-          sudo -u tester -H git config --global --add safe.directory '*'
-          sudo -u tester -H bash -c 'cd /tmp/sj && strace -f -qq -e trace=kill,tgkill,tkill,unlinkat,rmdir,rename,renameat,renameat2 -e signal=none -o /tmp/st.txt env SJ_TEST_TIMEOUT=240 bash tests/run.sh ${{ matrix.t }}' || echo "suite rc=$?"
+          set +e; cd /tmp
+          sudo -u tester -H bash -c 'cd /tmp/sj && git config --global --add safe.directory "*"; strace -f -qq -e trace=kill,tgkill,tkill,unlinkat,rmdir,rename,renameat,renameat2 -e signal=none -o /tmp/st.txt env SJ_TEST_TIMEOUT=240 bash tests/run.sh ${{ matrix.t }}' || echo "suite rc=$?"
           echo "== kill calls"; grep -E 'kill\(' /tmp/st.txt | grep -v 'kill\([0-9]+, 0\)' | head -100
           echo "== failed calls (EPERM/EACCES)"; grep -E 'EPERM|EACCES' /tmp/st.txt | head -100
           echo "== removals outside the sandbox / tmp"; grep -E 'unlinkat|rmdir|rename' /tmp/st.txt | grep -vE '"/tmp/|"\.|AT_FDCWD, "[^/]' | head -60
