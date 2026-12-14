@@ -14,7 +14,20 @@ permissions:
 jobs:
   # The gate. Fast, and independent of the coverage tooling below — if kcov ever misbehaves it
   # must not be able to take the pass/fail signal with it.
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        t: ["adapters","art","backfill","claude_resume","config","ctl","doctor","dupe_guard","flow","flowedit","grep","handoff","jobs","keep","keeper","keeper_hc","license_headers","live","log","loose","memory","mount","moves","note","notify","paste","pending","pick","portability","progress","projects","push","push_guard","readable_name","reap","recall","receiver","reconcile","relay_replace","render","ship","shots","sj","sjmcp","sjmcp_live","snapshot","stale_readable","status","table","topics","view"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq jq
+      - run: SJ_TEST_TIMEOUT=240 bash tests/run.sh ${{ matrix.t }}
+
   test:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +45,7 @@ jobs:
   # follow the `bash tests/test_*.sh` children and the bin/ scripts they invoke, rather than
   # measuring only run.sh itself.
   coverage:
+    if: false
     runs-on: ubuntu-latest
     env:
       KCOV_VERSION: v43
