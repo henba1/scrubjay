@@ -95,6 +95,21 @@ is not mounted). With `--json` each session is one line,
 "start", "end", "text"}]}`, and a final `{"type":"summary", "terms", "mode", "in_scope",
 "matched", "shown", "capped", "archive"}` closes the stream.
 
+## Look at an artefact in the terminal
+
+```sh
+art shot.png               # an image, drawn in the terminal
+art -p 2 report.pdf        # one PDF page (default: the first three)
+art notes.md data.csv      # Markdown with its images inline; CSV as a table
+```
+
+`bin/sj-art.py`, linked as `~/.local/bin/art` by `claude-sync.sh` where `~/.local/bin` exists. In a
+terminal that draws Kitty graphics (Herdr, Ghostty, Kitty, WezTerm) images show at full resolution;
+elsewhere as text symbols (`-f symbols|sixels|kitty` forces one). Run it in a pane on the machine that
+has the file: the picture travels in the terminal stream, over whatever SSH link that pane already
+uses. Needs `chafa`; `poppler-utils` for PDF; ImageMagick for SVG; `python3-rich` for formatted
+Markdown and tables (plain text without it). A missing tool is named, and the other files still show.
+
 ## Show the agent your latest screenshot
 
 Say "screenshot" in a prompt (also *screen shot*, *screengrab*, *snip*, *Bildschirmfoto*) and

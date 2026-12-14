@@ -259,6 +259,9 @@ echo "symlinking scopes:"
 link "$DATA/claude-md/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
 link "$DATA/claude-md/agents"    "$CLAUDE_DIR/agents"
 link "$APP/hooks"                "$CLAUDE_DIR/hooks"
+# `art` (bin/sj-art.py): show an image, PDF, SVG, Markdown or CSV right in the terminal. Linked only
+# where ~/.local/bin already exists; a real `art` of the user's own there is left alone (SKIP).
+[ -d "$HOME/.local/bin" ] && link "$APP/bin/sj-art.py" "$HOME/.local/bin/art"
 # commands: app ships the generic /dc* family, data adds personal ones (data wins on clash)
 link_files "$CLAUDE_DIR/commands" "app + data commands" "$APP/commands" "$DATA/claude-md/commands"
 

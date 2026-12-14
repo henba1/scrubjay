@@ -56,6 +56,10 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   `bin/sj-claude-resume.sh`. It also routes interactive `claude`/`opencode`/`codex` launches through
   `bin/sj-keep.sh`, which runs them inside tmux when `SCRUBJAY_KEEP` says so, so a closed terminal
   detaches the agent instead of killing it. Tests: `tests/test_keep.sh`.
+- `bin/sj-art.py` — `art FILE`: an image, SVG, PDF, Markdown (with its images) or CSV shown right in the
+  terminal (chafa; Kitty graphics where the terminal draws them, e.g. Herdr), so an artefact on another
+  machine shows in that machine's pane with no file copy. `bin/claude-sync.sh` links it as
+  `~/.local/bin/art`. Tests: `tests/test_art.sh`.
 - `bin/sj-shots.sh` (`sj shots`) — the newest screenshots across `SCRUBJAY_SHOTS` folders and, merged in
   over ssh, `SCRUBJAY_SHOTS_REMOTE`, each with its Nextcloud address from `bin/sj-cloudlink.py`
   (`sj link`, the `/sjview` mapping via `view/sj_view.py`'s `cloud_url`). `hooks/shots-hint.sh`
