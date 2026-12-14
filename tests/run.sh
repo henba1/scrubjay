@@ -32,9 +32,40 @@ fi
 
 pass=0; fail=0; skip=0; failed_files=()
 
+# A file that hangs must fail fast and say which one, not sit until CI's own limit kills the job
+# with no log at all. Each file gets SJ_TEST_TIMEOUT seconds (default 300; 0 = no limit), then its
+# whole process group is stopped and it counts as failed, by name. Pure bash: `timeout` is GNU-only.
+# set -m gives each background job its own process group, so the kill reaches the file's children
+# (a stray `sleep`, a server it started) and not this runner. stdin is /dev/null: a test that reads
+# it would otherwise wait on whatever the runner was given, which in CI is nothing that ever ends.
+TEST_TIMEOUT="${SJ_TEST_TIMEOUT:-300}"
+out_f="$(mktemp)" || exit 1
+trap 'rm -f "$out_f" "$out_f.timeout"' EXIT
+run_file() {  # run_file <file> -> sets rc; the output is in $out_f
+  local pid dog=""
+  rm -f "$out_f.timeout"
+  set -m
+  bash "$1" > "$out_f" 2>&1 < /dev/null & pid=$!
+  if [ "$TEST_TIMEOUT" -gt 0 ] 2>/dev/null; then
+    ( sleep "$TEST_TIMEOUT"; : > "$out_f.timeout"
+      kill -TERM -- "-$pid"; sleep 5; kill -KILL -- "-$pid" ) > /dev/null 2>&1 & dog=$!
+  fi
+  set +m
+  wait "$pid"; rc=$?
+  kill -- "-$pid" 2>/dev/null   # what the file left running in the background goes with it
+  [ -n "$dog" ] && { kill -- "-$dog" 2>/dev/null; wait "$dog" 2>/dev/null; }
+  return 0
+}
+
 for f in "${files[@]}"; do
   printf '\n\033[1;36m── %s\033[0m\n' "$(basename "$f")"
-  out="$(bash "$f" 2>&1)"; rc=$?
+  t0=$SECONDS
+  run_file "$f"; out="$(cat "$out_f")"
+  if [ -e "$out_f.timeout" ]; then
+    out="$out
+  ✗ TIMED OUT: $(basename "$f") still running after ${TEST_TIMEOUT}s (SJ_TEST_TIMEOUT), stopped"
+    rc=124
+  fi
   # Strip the machine-readable summary line before showing the human output.
   printf '%s\n' "$out" | grep -v '^__RESULT__' || true
 
@@ -46,8 +77,9 @@ for f in "${files[@]}"; do
   fi
   if [ "$rc" -ne 0 ]; then
     failed_files+=("$(basename "$f")")
-    [ -n "$line" ] || fail=$((fail + 1))   # the file died before it could report
+    [ -n "$line" ] && [ "$rc" != 124 ] || fail=$((fail + 1))   # died or hung before it could report
   fi
+  printf '  (%ss)\n' "$((SECONDS - t0))"
 done
 
 echo

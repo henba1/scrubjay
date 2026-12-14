@@ -16,6 +16,10 @@ jobs:
   # must not be able to take the pass/fail signal with it.
   test:
     runs-on: ubuntu-latest
+    # The suite takes ~3 min here. A hang now fails in tests/run.sh, by file name, after
+    # SJ_TEST_TIMEOUT; this is the backstop for anything that escapes it, so a broken run costs
+    # minutes rather than the hour a runner takes to be declared lost.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +37,7 @@ jobs:
   # measuring only run.sh itself.
   coverage:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       KCOV_VERSION: v43
     permissions:
@@ -92,7 +97,10 @@ jobs:
       # then measures "coverage of the code the tests already reach", which only ever goes up and
       # says nothing. Parsing the directories up front puts every shipped script in the report at
       # the coverage it truly has.
+      # Traced, a test file runs several times slower, so it gets a longer per-file limit.
       - name: kcov
+        env:
+          SJ_TEST_TIMEOUT: "900"
         run: kcov --include-path=bin,hooks --bash-parse-files-in-dirs=bin,hooks coverage tests/run.sh
 
       - name: collect the report

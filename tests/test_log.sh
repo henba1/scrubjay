@@ -221,7 +221,10 @@ run_hook() { SCRUBJAY_HARNESS=claude bash -c 'printf "%s" "$1" | bash "$0/hooks/
 run_hook "$(stop "$sidt" Stop)"
 assert_eq "the first turn writes one row" "1" "$(grep -c "session=$sidt" "$LOG")"
 first="$(grep "session=$sidt" "$LOG")"
-tail -n 1 "$proj/$sidt.jsonl" >> "$proj/$sidt.jsonl"          # the session goes on
+# The session goes on. Read the last line first, then append it: `tail f >> f` reads the file it is
+# writing, and uutils tail (Ubuntu 26.04's default) follows the file as it grows — past 4 KiB it never
+# finds the end, and filled the CI runner's disk until the runner died.
+printf '%s\n' "$(tail -n 1 "$proj/$sidt.jsonl")" >> "$proj/$sidt.jsonl"
 run_hook "$(stop "$sidt" Stop)"
 assert_eq "a later turn adds none" "1" "$(grep -c "session=$sidt" "$LOG")"
 
@@ -243,7 +246,7 @@ assert_contains "/sjlog's essence still lands after a turn wrote the row" \
 section "a checkpoint: every N turns or M minutes a turn publishes like the end"
 sidc="c3c3c3c3-2222-4333-8444-555555555555"; cp "$FIXTURES/claude-session.jsonl" "$proj/$sidc.jsonl"
 ck="$(bash -c '. "$0/bin/lib.sh"; sj_progress_dir' "$APP")/checkpoint/$sidc"
-grow() { tail -n 1 "$proj/$sidc.jsonl" >> "$proj/$sidc.jsonl"; }
+grow() { printf '%s\n' "$(tail -n 1 "$proj/$sidc.jsonl")" >> "$proj/$sidc.jsonl"; }   # not tail f >> f: above
 export SCRUBJAY_CHECKPOINT_TURNS=3 SCRUBJAY_CHECKPOINT_MIN=0
 run_hook "$(stop "$sidc" Stop)"; grow; run_hook "$(stop "$sidc" Stop)"; grow
 assert_eq "turns 1–2: the row the first turn wrote, nothing more" "1" "$(grep -c "session=$sidc" "$LOG")"
