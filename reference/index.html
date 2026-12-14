@@ -1339,8 +1339,8 @@ uses. Needs <code>chafa</code>; <code>poppler-utils</code> for PDF; ImageMagick 
 Markdown and tables (plain text without it). A missing tool is named, and the other files still show.</p>
 <h2 id="show-the-agent-your-latest-screenshot">Show the agent your latest screenshot<a class="headerlink" href="#show-the-agent-your-latest-screenshot" title="Permanent link">&para;</a></h2>
 <p>Say "screenshot" in a prompt (also <em>screen shot</em>, <em>screengrab</em>, <em>snip</em>, <em>Bildschirmfoto</em>) and
-<code>hooks/shots-hint.sh</code> hands the model the newest three before it starts: age, path, and the
-Nextcloud address when the folder is shared there. The agent opens the right file without searching.
+<code>hooks/shots-hint.sh</code> hands the model the newest three before it starts: age and path, and for
+the newest its Nextcloud address when the folder is shared there. The agent opens the right file without searching.
 Any other prompt costs one pattern match.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>sj<span class="w"> </span>shots<span class="w">            </span><span class="c1"># the newest 3: age, path, Nextcloud link</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>sj<span class="w"> </span>shots<span class="w"> </span><span class="m">1</span><span class="w"> </span>--paths<span class="w">  </span><span class="c1"># only the newest path</span>
