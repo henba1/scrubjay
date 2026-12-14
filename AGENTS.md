@@ -56,6 +56,11 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   `bin/sj-claude-resume.sh`. It also routes interactive `claude`/`opencode`/`codex` launches through
   `bin/sj-keep.sh`, which runs them inside tmux when `SCRUBJAY_KEEP` says so, so a closed terminal
   detaches the agent instead of killing it. Tests: `tests/test_keep.sh`.
+- `bin/sj-shots.sh` (`sj shots`) — the newest screenshots across `SCRUBJAY_SHOTS` folders and, merged in
+  over ssh, `SCRUBJAY_SHOTS_REMOTE`, each with its Nextcloud address from `bin/sj-cloudlink.py`
+  (`sj link`, the `/sjview` mapping via `view/sj_view.py`'s `cloud_url`). `hooks/shots-hint.sh`
+  (UserPromptSubmit, registered by `bin/claude-sync.sh`) adds them as context when a prompt mentions a
+  screenshot. Tests: `tests/test_shots.sh`.
 - `hooks/dupe-guard.sh` — SessionStart: when the same conversation is already live in another process
   (from the harness registry via `sjh_live_sessions`), it prints Claude Code hook JSON: `systemMessage`
   for the human (where the copy runs, how to attach), `additionalContext` telling the model to raise
