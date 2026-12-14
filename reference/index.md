@@ -69,6 +69,16 @@ That searches the catalogue's topics. To search what was actually *said* — eve
 
 Scope takes the `sj-table.sh` filters (`host= project= harness= model= topic= since= until=`, `head=N tail=N [a:b]`) plus `session=<sid8>[,…]`. Matching is literal and case-insensitive. Each hit prints with its turn and line number — the same numbers `sj_get(turns=…, lines=…)` slices by. Exit `0` hits, `1` none, `2` usage, `3` no filesystem view of the archive (`rsync-wg`, or the NAS is not mounted). With `--json` each session is one line, `{"type":"session", "rank", "sid", "sid8", "harness", "host", "project", "date", "ts", "topic", "path", "hits", "terms_hit", "term_hits": {term: n}, "turns", "snippets": [{"turn", "line", "start", "end", "text"}]}`, and a final `{"type":"summary", "terms", "mode", "in_scope", "matched", "shown", "capped", "archive"}` closes the stream.
 
+## Look at an artefact in the terminal
+
+```
+art shot.png               # an image, drawn in the terminal
+art -p 2 report.pdf        # one PDF page (default: the first three)
+art notes.md data.csv      # Markdown with its images inline; CSV as a table
+```
+
+`bin/sj-art.py`, linked as `~/.local/bin/art` by `claude-sync.sh` where `~/.local/bin` exists. In a terminal that draws Kitty graphics (Herdr, Ghostty, Kitty, WezTerm) images show at full resolution; elsewhere as text symbols (`-f symbols|sixels|kitty` forces one). Run it in a pane on the machine that has the file: the picture travels in the terminal stream, over whatever SSH link that pane already uses. Needs `chafa`; `poppler-utils` for PDF; ImageMagick for SVG; `python3-rich` for formatted Markdown and tables (plain text without it). A missing tool is named, and the other files still show.
+
 ## Keep a written artefact (a note)
 
 `/sjnote` from inside a session is the usual way; the script is also usable directly, and reads the body from stdin.
