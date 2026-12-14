@@ -13,6 +13,8 @@
 #          sj view [<sid|sid8>|<project>]        the session map in a browser, on that session or project
 #          sj where <sid|sid8>                   the tmux session holding it here (for scripts and ssh)
 #          sj job …                              scheduled agent runs (bin/sj-job.sh; sj job help)
+#          sj shots [N] [--paths]                the newest screenshots here (bin/sj-shots.sh)
+#          sj link <path>…                       a file's or folder's Nextcloud address (as /sjview)
 #          sj ctl ls|read|wait|send|interrupt|run|stop …
 #                                                agents steering agents here, by session id (sj ctl help)
 #          sj stop <sid|sid8>                    save its screen, publish it, stop it (never a working
@@ -905,10 +907,12 @@ case "$cmd" in
   where)    cmd_where "$@" ;;
   offer)    cmd_offer ;;
   job|jobs) exec bash "$APP/bin/sj-job.sh" "$@" ;;
+  shots)    exec bash "$APP/bin/sj-shots.sh" "$@" ;;
+  link)     sj_load_config; SCRUBJAY_VIEW_NEXTCLOUD="${SCRUBJAY_VIEW_NEXTCLOUD:-}" SCRUBJAY_VIEW_NEXTCLOUD_MAP="${SCRUBJAY_VIEW_NEXTCLOUD_MAP:-}" exec python3 "$APP/bin/sj-cloudlink.py" "$@" ;;
   ctl)      cmd_ctl "$@" ;;
   stop)     cmd_stop "$@" ;;
   help|-h|--help) usage ;;
   '') if [ -t 0 ] && [ -t 1 ]; then cmd_pick; fi; usage; exit 2 ;;
   -*) cmd_pick "$cmd" "$@" ;;
-  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, ctl, stop, help)" >&2; exit 2 ;;
+  *) echo "sj: unknown command '$cmd' (pick, ls, attach, resume, view, where, job, shots, link, ctl, stop, help)" >&2; exit 2 ;;
 esac

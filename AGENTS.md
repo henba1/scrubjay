@@ -60,6 +60,11 @@ git-vs-rsync; sensitive-vs-not picks NAS-vs-GitHub" model). Full docs build with
   terminal (chafa; Kitty graphics where the terminal draws them, e.g. Herdr), so an artefact on another
   machine shows in that machine's pane with no file copy. `bin/claude-sync.sh` links it as
   `~/.local/bin/art`. Tests: `tests/test_art.sh`.
+- `bin/sj-shots.sh` (`sj shots`) — the newest screenshots across `SCRUBJAY_SHOTS` folders and, merged in
+  over ssh, `SCRUBJAY_SHOTS_REMOTE`, each with its Nextcloud address from `bin/sj-cloudlink.py`
+  (`sj link`, the `/sjview` mapping via `view/sj_view.py`'s `cloud_url`). `hooks/shots-hint.sh`
+  (UserPromptSubmit, registered by `bin/claude-sync.sh`) adds them as context when a prompt mentions a
+  screenshot. Tests: `tests/test_shots.sh`.
 - `hooks/dupe-guard.sh` — SessionStart: when the same conversation is already live in another process
   (from the harness registry via `sjh_live_sessions`), it prints Claude Code hook JSON: `systemMessage`
   for the human (where the copy runs, how to attach), `additionalContext` telling the model to raise

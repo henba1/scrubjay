@@ -346,6 +346,12 @@ jq -n --argjson keep "$KEEPJSON" --argjson base "$(cat "$BASE")" --argjson host 
   | if ([.hooks.UserPromptSubmit[]?.hooks[]?.command] | map(test("live-session")) | any) then .
     else .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + [{hooks: [{type: "command", command: "\"$HOME/.claude/hooks/live-session.sh\"", async: true}]}])
     end
+  # A prompt that mentions a screenshot (hooks/shots-hint.sh): the paths of the newest go in as context,
+  # so the agent opens the right file at once. Not async: the context is its output. One pattern
+  # match and no output for any other prompt.
+  | if ([.hooks.UserPromptSubmit[]?.hooks[]?.command] | map(test("shots-hint")) | any) then .
+    else .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + [{hooks: [{type: "command", command: "\"$HOME/.claude/hooks/shots-hint.sh\""}]}])
+    end
   # A resume while the same conversation still runs in another process (hooks/dupe-guard.sh): the
   # human and the model hear it at once, before the two copies diverge. Not async: its JSON output is
   # the message. Fast (a registry read, one tmux call) and silent when there is no other copy.

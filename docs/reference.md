@@ -110,6 +110,24 @@ has the file: the picture travels in the terminal stream, over whatever SSH link
 uses. Needs `chafa`; `poppler-utils` for PDF; ImageMagick for SVG; `python3-rich` for formatted
 Markdown and tables (plain text without it). A missing tool is named, and the other files still show.
 
+## Show the agent your latest screenshot
+
+Say "screenshot" in a prompt (also *screen shot*, *screengrab*, *snip*, *Bildschirmfoto*) and
+`hooks/shots-hint.sh` hands the model the newest three before it starts: age, path, and the
+Nextcloud address when the folder is shared there. The agent opens the right file without searching.
+Any other prompt costs one pattern match.
+
+```sh
+sj shots            # the newest 3: age, path, Nextcloud link
+sj shots 1 --paths  # only the newest path
+sj link <path>…     # a file's or folder's Nextcloud address (the /sjview settings)
+```
+
+Each machine names its folders in `~/.config/scrubjay/config`: `SCRUBJAY_SHOTS` (several split by
+`:`), and `SCRUBJAY_SHOTS_REMOTE=<host>:<dir>` for a folder on a machine it reaches over ssh: both
+are merged, newest first. Send every device's screenshots to one shared folder (a NAS share your phone and
+laptop upload to) and each machine points at it, directly or over ssh.
+
 ## Keep a written artefact (a note)
 
 `/sjnote` from inside a session is the usual way; the script is also usable directly, and reads
@@ -215,6 +233,9 @@ editing needed:
 | `SCRUBJAY_SSH_HOSTS="<host>=<alias> …"` | the SSH alias `sj attach` / `sj resume` use to reach a host whose scrubjay name is not itself an alias in `~/.ssh/config` |
 | `SCRUBJAY_SJ_RECENT=<s>` | how far back `sj ls` lists ended and exited sessions (default 86400, a day) |
 | `SCRUBJAY_VIEW_PORT=<n>` | the port `/sjview` listens on (default 7787; the next free one if taken) |
+| `SCRUBJAY_SHOTS=<dir>:<dir>` | where screenshots land on this machine, for `sj shots` and the screenshot hook (default `~/Pictures/Screenshots:~/Screenshots:~/Desktop`) |
+| `SCRUBJAY_SHOTS_REMOTE=<host>:<dir>` | a screenshot folder on another machine, read over ssh and merged with the local ones; the newest are copied to `$SCRUBJAY_ASSETS/shots/` |
+| `SCRUBJAY_SHOTS_HOOK=0` | turn off the hook that hands a prompt mentioning a screenshot the newest screenshots' paths |
 | `SCRUBJAY_VIEW_NEXTCLOUD=<url>` | your Nextcloud's address: `/sjview` links folders and files it also shows into its Files app (needs the map below) |
 | `SCRUBJAY_VIEW_NEXTCLOUD_MAP=<local>=<remote>` | which local folder Nextcloud shows as which folder, e.g. `/mnt/nas=/NAS`; several split by `;` |
 | `SCRUBJAY_VIEW_IDLE=<min>` | minutes without a request before the `/sjview` viewer stops (default 30; `0` = never) |
